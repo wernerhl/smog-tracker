@@ -193,67 +193,14 @@ with open("docs/data/dashboard.json", "w", encoding="utf-8") as f:
 json.load(open("docs/data/dashboard.json", encoding="utf-8"))  # must parse
 print(f"Wrote docs/data/dashboard.json ({len(metros)} cities, {len(months)} months, {len(weeks)} weeks)")
 
-# ── Per-metro HTML pages ───────────────────────────────────────────
-METRO_TEMPLATE = """<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>__ROI_NAME__ — Smog Tracker</title>
-<link rel="stylesheet" href="../style.css" />
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-<script src="../i18n.js"></script>
-</head>
-<body>
-<header>
-  <div class="bar">
-    <h1>SMOG TRACKER <span class="sub">· <a href="../index.html" class="back-link" data-i18n="back-link">← all metros</a></span></h1>
-    <nav>
-      <span id="last-updated"></span>
-      <a href="#" id="csv-dl" data-i18n="download-csv">Download CSV</a>
-      <a href="#" id="lang-toggle" class="lang-btn">ES</a>
-      <a href="#" id="theme-toggle">☾</a>
-    </nav>
-  </div>
-</header>
-
-<main>
-  <section class="panel">
-    <div class="panel-head">
-      <h2 id="metro-name">__ROI_NAME__</h2>
-      <div class="kpis">
-        <span class="kpi"><span class="kpi-label" data-i18n="kpi-dept">Department</span> <span class="kpi-val" id="metro-meta">—</span></span>
-        <span class="kpi"><span class="kpi-label" data-i18n="kpi-c12-yoy">Centered 12m YoY</span> <span class="kpi-val" id="current-c12">—</span> <span class="dot" id="current-dot"></span></span>
-        <span class="kpi"><span class="kpi-label" data-i18n="kpi-asof">As of</span> <span class="kpi-val" id="c12-date">—</span></span>
-        <span class="kpi"><span class="kpi-label" data-i18n="kpi-trail">Trailing 12m YoY</span> <span class="kpi-val" id="current-trail" style="color:var(--muted)">—</span></span>
-      </div>
-    </div>
-  </section>
-
-  <section class="detail-grid">
-    <div class="panel">
-      <h2 data-i18n="metro-chart-c12">Year-over-year growth</h2>
-      <div class="chart-wrap"><canvas id="chart-monthly"></canvas></div>
-      <p class="caption" data-i18n="caption-metro-c12">YoY growth of centered and trailing 12-month NO₂ (%). Zero = no change vs prior year.</p>
-    </div>
-    <div class="panel">
-      <h2 data-i18n="metro-chart-lvl">Monthly NO₂ level</h2>
-      <div class="chart-wrap"><canvas id="lvl-chart"></canvas></div>
-      <p class="caption" data-i18n="caption-metro-lvl">Monthly mean NO₂ (mol/m²).</p>
-    </div>
-  </section>
-</main>
-
-<script>window.ROI_ID = "__ROI_ID__";</script>
-<script src="../metro.js"></script>
-</body>
-</html>
-"""
+# ── City pages ──────────────────────────────────────────────────────
+with open(os.path.join("extraction", "city_page.html"), encoding="utf-8") as f:
+    template = f.read()
 
 metros_dir = os.path.join("docs", "metros")
 os.makedirs(metros_dir, exist_ok=True)
 for roi in cfg["rois"]:
-    html = METRO_TEMPLATE.replace("__ROI_ID__", roi["id"]).replace("__ROI_NAME__", roi["name"])
-    with open(os.path.join(metros_dir, f"{roi['id']}.html"), "w") as f:
+    html = template.replace("__ROI_ID__", roi["id"]).replace("__ROI_NAME__", roi["name"])
+    with open(os.path.join(metros_dir, f"{roi['id']}.html"), "w", encoding="utf-8") as f:
         f.write(html)
-print(f"Wrote {len(cfg['rois'])} per-metro HTML pages")
+print(f"Wrote {len(cfg['rois'])} city pages")

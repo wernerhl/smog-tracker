@@ -1,54 +1,76 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Trinidad — Smog Tracker</title>
-<link rel="stylesheet" href="../style.css" />
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trinidad, Smog Tracker Bolivia</title>
+<meta name="description" content="Satellite readings of NO2 over Trinidad, Bolivia, compared with a year earlier.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect y='1' width='16' height='4' fill='%233b76d3'/%3E%3Crect y='6' width='16' height='4' fill='%23c9ced8'/%3E%3Crect y='11' width='16' height='4' fill='%23a8682d'/%3E%3C/svg%3E">
+<link rel="preload" href="../fonts/archivo-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css">
 <script src="../i18n.js"></script>
 </head>
 <body>
-<header>
-  <div class="bar">
-    <h1>SMOG TRACKER <span class="sub">· <a href="../index.html" class="back-link" data-i18n="back-link">← all metros</a></span></h1>
-    <nav>
-      <span id="last-updated"></span>
-      <a href="#" id="csv-dl" data-i18n="download-csv">Download CSV</a>
-      <a href="#" id="lang-toggle" class="lang-btn">ES</a>
-      <a href="#" id="theme-toggle">☾</a>
-    </nav>
-  </div>
+<a class="skip" href="#charts" data-i18n="skip">Skip to the figures</a>
+
+<header class="mast wrap">
+  <a class="brand" href="../">
+    <svg class="brand-mark" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect y="1" width="16" height="4" class="m1"/><rect y="6" width="16" height="4" class="m2"/><rect y="11" width="16" height="4" class="m3"/></svg>
+    <span class="brand-name">Smog Tracker</span> <span class="brand-place">Bolivia</span>
+  </a>
+  <nav class="mast-nav" aria-label="Site">
+    <a class="nav-back" href="../" data-i18n="back">All cities</a>
+    <button type="button" id="lang-toggle">Español</button>
+    <button type="button" id="theme-toggle">Dark</button>
+  </nav>
 </header>
 
-<main>
-  <section class="panel">
-    <div class="panel-head">
-      <h2 id="metro-name">Trinidad</h2>
-      <div class="kpis">
-        <span class="kpi"><span class="kpi-label" data-i18n="kpi-dept">Department</span> <span class="kpi-val" id="metro-meta">—</span></span>
-        <span class="kpi"><span class="kpi-label" data-i18n="kpi-c12-yoy">Centered 12m YoY</span> <span class="kpi-val" id="current-c12">—</span> <span class="dot" id="current-dot"></span></span>
-        <span class="kpi"><span class="kpi-label" data-i18n="kpi-asof">As of</span> <span class="kpi-val" id="c12-date">—</span></span>
-        <span class="kpi"><span class="kpi-label" data-i18n="kpi-trail">Trailing 12m YoY</span> <span class="kpi-val" id="current-trail" style="color:var(--muted)">—</span></span>
-      </div>
-    </div>
+<main class="wrap">
+  <section class="lead">
+    <p class="back"><a href="../" data-i18n="back">All cities</a></p>
+    <h1 class="statement" id="statement">Trinidad</h1>
+    <dl class="readings" id="readings"></dl>
+    <p class="caveat" data-i18n="r-caveat"></p>
+    <dl class="facts" id="facts"></dl>
   </section>
 
-  <section class="detail-grid">
-    <div class="panel">
-      <h2 data-i18n="metro-chart-c12">Year-over-year growth</h2>
-      <div class="chart-wrap"><canvas id="chart-monthly"></canvas></div>
-      <p class="caption" data-i18n="caption-metro-c12">YoY growth of centered and trailing 12-month NO₂ (%). Zero = no change vs prior year.</p>
+  <div id="charts">
+    <section class="chart-block" aria-labelledby="c-change">
+      <h2 id="c-change" data-i18n="c-change">Change against a year earlier</h2>
+      <ul class="keys" id="keys-change"></ul>
+      <div class="chart" id="chart-change"><div class="plot-axis"></div><div class="plot"></div></div>
+    </section>
+    <div class="chart-pair">
+      <section class="chart-block" aria-labelledby="c-level">
+        <h2 id="c-level" data-i18n="c-level">Monthly NO2</h2>
+        <div class="chart" id="chart-level"><div class="plot-axis"></div><div class="plot"></div></div>
+      </section>
+      <section class="chart-block" aria-labelledby="c-weekly">
+        <h2 id="c-weekly" data-i18n="c-weekly">Last 28 days against a year earlier, week by week</h2>
+        <div class="chart" id="chart-weekly"><div class="plot"></div><div class="plot-axis"></div></div>
+      </section>
     </div>
-    <div class="panel">
-      <h2 data-i18n="metro-chart-lvl">Monthly NO₂ level</h2>
-      <div class="chart-wrap"><canvas id="lvl-chart"></canvas></div>
-      <p class="caption" data-i18n="caption-metro-lvl">Monthly mean NO₂ (mol/m²).</p>
-    </div>
+  </div>
+
+  <section class="data-table" aria-labelledby="tb-title">
+    <h2 id="tb-title" data-i18n="tb-title">Last 24 months</h2>
+    <div class="table-scroll" id="table-host"></div>
+    <button type="button" class="text-button" id="csv-dl" data-i18n="csv-city">Download all months (CSV)</button>
   </section>
+
+  <nav class="others" aria-labelledby="others-title">
+    <h2 id="others-title" data-i18n="other-cities">Other cities</h2>
+    <ul id="others"></ul>
+  </nav>
 </main>
 
+<footer class="wrap foot">
+  <p id="updated"></p>
+</footer>
+
 <script>window.ROI_ID = "trinidad";</script>
+<script src="../charts.js"></script>
 <script src="../metro.js"></script>
 </body>
 </html>

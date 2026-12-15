@@ -11,9 +11,13 @@ companion to:
 
 **[wernerhl.github.io/smog-tracker](https://wernerhl.github.io/smog-tracker)**
 
-- 🟢 NO₂ > +5 % YoY (activity expanding)
-- 🟡 within ±5 % (stable)
-- 🔴 NO₂ < −5 % YoY (contracting)
+The home page states the national change of the last twelve months against
+the twelve before, and shows one figure on a single month axis. The national
+chart sits on top and each city runs below it as a band of monthly cells.
+Blue means less NO₂ than a year earlier and brown means more. Each city has
+its own page with charts, a table and a CSV download. The site is available
+in Spanish and English, in light and dark themes, and loads no third-party
+resources.
 
 ## What this measures
 
@@ -43,6 +47,7 @@ smog-tracker/
 │   ├── backfill.py                   one-shot pull from 2018-07
 │   ├── compute_indicators.py         monthly linking, national and city indicators, 28-day series
 │   ├── generate_dashboard_json.py    docs/data/dashboard.json and the city pages
+│   ├── city_page.html                template of the city pages
 │   └── requirements.txt
 ├── data/
 │   ├── paper/s5p_no2_monthly.csv     the paper's city-month panel
@@ -53,11 +58,12 @@ smog-tracker/
 │   ├── weekly/weekly_28d.csv         city 28-day change against a year earlier
 │   └── national/national_weekly.csv  national 28-day change against a year earlier
 ├── docs/                             GitHub Pages
-│   ├── index.html                    main dashboard
-│   ├── style.css
-│   ├── app.js
-│   ├── data/dashboard.json           dashboard payload
-│   └── metros/<id>.html              per-metro detail
+│   ├── index.html, style.css         home page and styles
+│   ├── i18n.js, charts.js            language, theme and shared chart code
+│   ├── app.js, metro.js              home page and city page
+│   ├── fonts/                        Archivo, SIL Open Font License
+│   ├── data/dashboard.json           data file read by the site
+│   └── metros/<id>.html              city pages, generated
 └── .github/workflows/weekly_update.yml
 ```
 
@@ -85,7 +91,7 @@ no longer written.
 
 4. **Coverage.** A city-month is linked when the month and its base month
    each have at least 5 valid days. Months under the paper's threshold of 15
-   valid days are flagged in the data. A city-month
+   valid days are flagged in the data and hatched on the site. A city-month
    that cannot be linked is recorded as missing and is never imputed. The
    national change of that month is then measured on the cities present in
    both years.
@@ -97,6 +103,7 @@ no longer written.
    year earlier. `trailing_yoy` is the mean of the last twelve months of logs
    against the mean of the twelve before, and is the headline figure.
    `centered_yoy` is the same on a centred window. All are multiplied by 100.
+   The site converts them to percent changes for display.
 
 7. **28-day supplement.** The mean of the last 28 calendar days (10 valid
    days or more) against the window ending 364 days earlier, computed within
@@ -105,7 +112,7 @@ no longer written.
 
 8. **Status field.** `dashboard.json` keeps the `status` field of the first
    version, green above +5, red below −5 and yellow in between, applied to
-   `trailing_yoy`.
+   `trailing_yoy`. The site no longer shows it.
 
 Check on the linking, using the 84 months where both extractions exist. The
 national year-on-year change from the daily files has a correlation of 0.955
