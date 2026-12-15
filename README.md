@@ -19,7 +19,7 @@ companion to:
 
 Tropospheric NO₂ from satellite is a near-direct proxy for fossil-fuel
 combustion. When transport halts, factories close, or fuel becomes
-unavailable, NO₂ drops within days. Weekly YoY anomalies isolate
+unavailable, NO₂ drops within days. Changes against a year earlier isolate
 changes in metropolitan activity from the seasonal cycle.
 
 ## Data
@@ -27,28 +27,31 @@ changes in metropolitan activity from the seasonal cycle.
 | | |
 |---|---|
 | Source | Copernicus Sentinel-5P TROPOMI OFFL L3 NO₂ (`COPERNICUS/S5P/OFFL/L3_NO2`) |
-| Coverage | 11 Bolivian metropolitan areas — see `config.json` |
-| Frequency | Weekly, 7-day rolling mean (≥ 3 valid days required) |
-| Lag | ~2 days (TROPOMI publication delay) |
+| Coverage | 11 Bolivian metropolitan areas, listed in `config.json` |
+| Paper panel | City-month means over rectangles, July 2018 to June 2026 (`data/paper/`) |
+| Daily files | Daily means over circles of radius `buffer_km`, pulled every week (`data/raw/`) |
+| Lag | A few days (TROPOMI publication delay) |
 | Update | Every Sunday 06:00 UTC via GitHub Actions |
-| Earliest | 2018-07-01 (TROPOMI L3 NO₂ start) |
 
 ## Repository layout
 
 ```
 smog-tracker/
-├── config.json                       11 ROIs + thresholds + collection IDs
+├── config.json                       11 ROIs, thresholds, collection IDs
 ├── extraction/
-│   ├── extract_tropomi.py            incremental last-14-days pull
-│   ├── backfill.py                   one-shot 2018-07 → today
-│   ├── compute_indicators.py         weekly means, YoY anomalies, national agg
-│   ├── generate_dashboard_json.py    docs/data/dashboard.json
+│   ├── extract_tropomi.py            incremental pull of the last 14 days
+│   ├── backfill.py                   one-shot pull from 2018-07
+│   ├── compute_indicators.py         monthly linking, national and city indicators, 28-day series
+│   ├── generate_dashboard_json.py    docs/data/dashboard.json and the city pages
 │   └── requirements.txt
 ├── data/
-│   ├── raw/tropomi_daily_YYYY.csv    daily by ROI, one file per year
-│   ├── weekly/weekly_no2.csv         7-day rolling means
-│   ├── anomalies/yoy_anomalies.csv   YoY anomalies + status
-│   └── national/national_aggregate.csv  pop-weighted national
+│   ├── paper/s5p_no2_monthly.csv     the paper's city-month panel
+│   ├── raw/tropomi_daily_YYYY.csv    daily readings by ROI, one file per year
+│   ├── monthly/monthly_no2.csv       city-month levels with source and valid days
+│   ├── monthly/centered_12m.csv      city indicators
+│   ├── national/national_monthly.csv national indicators
+│   ├── weekly/weekly_28d.csv         city 28-day change against a year earlier
+│   └── national/national_weekly.csv  national 28-day change against a year earlier
 ├── docs/                             GitHub Pages
 │   ├── index.html                    main dashboard
 │   ├── style.css
@@ -58,23 +61,56 @@ smog-tracker/
 └── .github/workflows/weekly_update.yml
 ```
 
+`data/weekly/weekly_no2.csv`, `data/anomalies/` and
+`data/national/national_aggregate.csv` come from an earlier version and are
+no longer written.
+
 ## Methodology (summary)
 
-1. **Daily NO₂ per ROI** — spatial mean of `tropospheric_NO2_column_number_density`
-   over a circular buffer around each city centroid. The L3 OFFL product is
-   already quality-filtered upstream; weeks with fewer than 3 valid days
-   are flagged as "insufficient data."
+1. **Paper panel.** Months through June 2026 are the city-month panel of the
+   paper, computed over rectangles centred on each city. These values are
+   never recomputed.
 
-2. **Weekly aggregation** — 7-day rolling mean ending each Sunday.
+2. **Daily readings.** The weekly job pulls the spatial mean of
+   `tropospheric_NO2_column_number_density` over a circle around each city.
+   Several orbits on one day are averaged into one daily value.
 
-3. **YoY anomaly** — `log(NO₂_t) − log(NO₂_{t-52w})` (×100 for %).
+3. **Linking.** A circle and a rectangle give different NO₂ levels for the
+   same city and month, so a level from the daily files is never placed next
+   to a level from the panel. For a city `c` and a month `M` after the panel,
+   `value(c, M) = value(c, M−12) × daily(c, M) / daily(c, M−12)`. The linked
+   month keeps the level of the panel and carries the year-on-year change
+   measured in the daily files. A month enters once the daily files reach
+   past its last day.
 
-4. **National aggregate** — population-weighted mean across all 11 ROIs.
+4. **Coverage.** A city-month is linked when the month and its base month
+   each have at least 5 valid days. Months under the paper's threshold of 15
+   valid days are flagged in the data. A city-month
+   that cannot be linked is recorded as missing and is never imputed. The
+   national change of that month is then measured on the cities present in
+   both years.
 
-5. **Traffic-light status** — green > +5 %, yellow within ±5 %, red < −5 %.
+5. **National aggregate.** Population-weighted mean of the city levels, then
+   logs, as in the paper.
 
-6. **12-month trailing** — the paper's smoothed indicator that's robust to
-   short-term volatility.
+6. **Indicators.** `yoy` is the log change of a month against the same month a
+   year earlier. `trailing_yoy` is the mean of the last twelve months of logs
+   against the mean of the twelve before, and is the headline figure.
+   `centered_yoy` is the same on a centred window. All are multiplied by 100.
+
+7. **28-day supplement.** The mean of the last 28 calendar days (10 valid
+   days or more) against the window ending 364 days earlier, computed within
+   the daily files. The national value uses the cities present in both
+   windows and needs 75 % of the population weight.
+
+8. **Status field.** `dashboard.json` keeps the `status` field of the first
+   version, green above +5, red below −5 and yellow in between, applied to
+   `trailing_yoy`.
+
+Check on the linking, using the 84 months where both extractions exist. The
+national year-on-year change from the daily files has a correlation of 0.955
+with the same change from the panel, a mean difference of 0.4 log points and
+a mean absolute difference of 4.5.
 
 ## Local setup
 
@@ -108,10 +144,12 @@ python extraction/generate_dashboard_json.py
 ## Limitations
 
 - TROPOMI overpass ~13:30 local → measures daytime activity (commute peak).
-- Wet season (Nov–Mar) in the highlands frequently has < 3 valid days/week
-  due to cloud cover; those weeks show "insufficient data."
-- The 12-month trailing mean is the headline indicator. Single-week
-  readings have high noise.
+- Wet season (Nov–Mar) in the highlands has few valid days in some months.
+  Those months are flagged.
+- Fire smoke raises NO₂ in the lowlands between July and November. The site
+  shows raw readings, without the paper's smoke correction.
+- The 12-month trailing change is the headline indicator. Single months and
+  28-day windows have high noise.
 - **We do not back out PIB-implied values.** The dashboard shows combustion
   activity proxy only — applying the paper's annual β=0.53 to weekly
   readings would be misleading.
