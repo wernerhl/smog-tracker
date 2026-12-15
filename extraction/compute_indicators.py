@@ -43,6 +43,8 @@ Writes
   data/national/national_monthly.csv  national indicators
   data/weekly/weekly_28d.csv          city 28-day change against a year earlier
   data/national/national_weekly.csv   national 28-day change against a year earlier
+  data/monthly/daily_circles_monthly.csv  monthly means of the daily readings
+  data/isae/isae_monthly.csv, data/isae/isae_annual.csv  written by isae.py
 """
 import glob
 import json
@@ -138,6 +140,12 @@ if new_months:
 
 # valid days in the daily files, for every month they cover
 n_days = d_days.reindex(level.index)
+
+# monthly means of the daily circle readings, kept for the linking check of the ISAE
+circles = pd.DataFrame({"no2_daily_mean": d_mean.stack(future_stack=True),
+                        "n_days": d_days.stack(future_stack=True)}).reset_index()
+circles.columns = ["date", "roi", "no2_daily_mean", "n_days"]
+circles.sort_values(["roi", "date"]).to_csv("data/monthly/daily_circles_monthly.csv", index=False)
 
 long = level.stack(future_stack=True).rename("no2_mean").reset_index()
 long["month"] = long.date.dt.strftime("%Y-%m")
@@ -263,5 +271,9 @@ if have_daily:
               f"{natw_out.yoy_28d.iloc[-1]:+.1f} on {int(natw_out.n_rois.iloc[-1])} cities")
 else:
     print("No daily data. Weekly supplement skipped.")
+
+# ── 7. ISAE by department and for Bolivia ───────────────────────────
+import isae  # noqa: E402  (extraction/isae.py)
+isae.main()
 
 print("\nDone.")

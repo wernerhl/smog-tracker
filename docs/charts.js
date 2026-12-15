@@ -12,20 +12,6 @@ function svgEl(tag, attrs, parent) {
 function esc(s) {
   return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 }
-
-// ── Units ───────────────────────────────────────────────────────────
-// The data file holds log changes times 100. The site shows percent changes.
-const toPct = x => (x == null ? null : 100 * (Math.exp(x / 100) - 1));
-const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
-
-// mean of the last k log changes, null unless all k are present
-function rollMean(series, k) {
-  return series.map((_, i) => {
-    if (i < k - 1) return null;
-    const w = series.slice(i - k + 1, i + 1);
-    return w.every(v => v != null) ? mean(w) : null;
-  });
-}
 function lastValid(series) {
   for (let i = series.length - 1; i >= 0; i--) if (series[i] != null) return i;
   return -1;
@@ -45,37 +31,50 @@ function fmtNum(v, nd) {
   return getLang() === 'es' ? s.replace('.', ',') : s;
 }
 const pctSign = () => (getLang() === 'es' ? ' %' : '%');
-// signed percent, with a real minus sign
+function signOf(v, nd) {
+  const zero = Number(Math.abs(v).toFixed(nd == null ? 1 : nd)) === 0;
+  return zero ? '' : v < 0 ? '−' : '+';
+}
+// signed number with a real minus sign, with or without the percent sign
+function fmtSigned(v, nd) {
+  if (v == null || isNaN(v)) return T('na');
+  return signOf(v, nd) + fmtNum(v, nd);
+}
 function fmtPct(v, nd) {
   if (v == null || isNaN(v)) return T('na');
-  const body = fmtNum(v, nd);
-  const zero = Number(Math.abs(v).toFixed(nd == null ? 1 : nd)) === 0;
-  return (zero ? '' : v < 0 ? '−' : '+') + body + pctSign();
+  return fmtSigned(v, nd) + pctSign();
 }
 const fmtPctAbs = (v, nd) => fmtNum(v, nd) + pctSign();
+const monthName = ym => MONTH_NAMES[getLang()][Number(ym.slice(5, 7)) - 1];
 function fmtMonth(ym, short) {
   const [y, m] = ym.split('-').map(Number);
   const L = getLang();
   if (short) return MONTH_SHORT[L][m - 1] + ' ' + y;
   return L === 'es' ? MONTH_NAMES.es[m - 1] + ' de ' + y : MONTH_NAMES.en[m - 1] + ' ' + y;
 }
-function fmtDay(ymd, short) {
+function fmtDay(ymd) {
   const [y, m, d] = ymd.split('-').map(Number);
-  const L = getLang();
-  if (short) return d + ' ' + MONTH_SHORT[L][m - 1] + ' ' + y;
-  return L === 'es' ? d + ' de ' + MONTH_NAMES.es[m - 1] + ' de ' + y : d + ' ' + MONTH_NAMES.en[m - 1] + ' ' + y;
+  return getLang() === 'es' ? d + ' de ' + MONTH_NAMES.es[m - 1] + ' de ' + y : d + ' ' + MONTH_NAMES.en[m - 1] + ' ' + y;
 }
 const capFirst = s => s.charAt(0).toUpperCase() + s.slice(1);
-function prevYear(ym) { const [y, m] = ym.split('-'); return (Number(y) - 1) + '-' + m; }
+const NUM_WORDS = {
+  en: ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'],
+  es: ['cero', 'un', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'once', 'doce'],
+};
+const numWord = n => (NUM_WORDS[getLang()][n] != null ? NUM_WORDS[getLang()][n] : String(n));
+function addMonths(ym, k) {
+  const [y, m] = ym.split('-').map(Number);
+  const t = y * 12 + (m - 1) + k;
+  return Math.floor(t / 12) + '-' + String((t % 12) + 1).padStart(2, '0');
+}
 
 // ── Colour classes of the diverging scale ───────────────────────────
-// Percent change against a year earlier. Class 0 is the neutral band around zero.
-// Shorter windows swing more, so each window has its own class limits.
-const CUTS = { '12': [2.5, 7.5, 15, 25], '3': [5, 10, 20, 35], '1': [5, 15, 30, 50] };
-function classOf(p, cuts) {
+// Estimated growth over twelve months, in percent. Class 0 is the neutral band around zero.
+const CUTS = [1, 3, 6, 10];
+function classOf(p) {
   const a = Math.abs(p);
   let k = 0;
-  while (k < cuts.length && a >= cuts[k]) k++;
+  while (k < CUTS.length && a >= CUTS[k]) k++;
   return p < 0 ? -k : k; // -4 .. 4
 }
 
@@ -106,17 +105,35 @@ function niceTicks(lo, hi, target) {
 
 function makeSvg(host, W, H, label) {
   host.textContent = '';
-  const svg = svgEl('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': label || '' }, host);
-  return svg;
+  return svgEl('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': label || '' }, host);
+}
+
+function linePath(values, cols, y, from, to) {
+  let d = '', pen = false;
+  for (let i = from; i <= to; i++) {
+    if (values[i] == null) { pen = false; continue; }
+    d += (pen ? 'L' : 'M') + cols.mid(i).toFixed(1) + ',' + y(values[i]).toFixed(1);
+    pen = true;
+  }
+  return d;
+}
+
+function drawTickLabels(svg, ticks, y, outside, text) {
+  ticks.forEach(t => {
+    const py = Math.round(y(t));
+    const lab = outside
+      ? svgEl('text', { x: -7, y: py + 4, 'text-anchor': 'end', class: 'axis-label' }, svg)
+      : svgEl('text', { x: 3, y: py - 4, class: 'axis-label tick-label' }, svg);
+    lab.textContent = text(t);
+  });
 }
 
 // ── Marks ───────────────────────────────────────────────────────────
 
-// One band of monthly cells. values are percent changes or null. low marks low coverage.
+// One band of monthly cells. values are growth estimates or null. Projected months are hatched.
 function drawBand(host, o) {
-  const { values, low, cols, H } = o;
-  const cuts = o.cuts || CUTS['12'];
-  const svg = makeSvg(host, cols.W, H, o.label);
+  const { values, source, cols, H } = o;
+  const svg = makeSvg(host, cols.W, H, '');
   svg.setAttribute('aria-hidden', 'true');
   let run = -1;
   const endRun = i => {
@@ -126,13 +143,10 @@ function drawBand(host, o) {
   };
   for (let i = 0; i < cols.n; i++) {
     const v = values[i];
-    if (v == null) {
-      if (run < 0) run = i;
-      continue;
-    }
+    if (v == null) { if (run < 0) run = i; continue; }
     endRun(i);
-    svgEl('rect', { x: cols.x(i), y: 0, width: cols.w(i), height: H, class: 'cell k' + classOf(v, cuts) }, svg);
-    if (low && low[i]) svgEl('rect', { x: cols.x(i), y: 0, width: cols.w(i), height: H, class: 'cell-low' }, svg);
+    svgEl('rect', { x: cols.x(i), y: 0, width: cols.w(i), height: H, class: 'cell k' + classOf(v) }, svg);
+    if (source && source[i] === 'j') svgEl('rect', { x: cols.x(i), y: 0, width: cols.w(i), height: H, class: 'cell-proj' }, svg);
   }
   endRun(cols.n);
   return svg;
@@ -140,7 +154,7 @@ function drawBand(host, o) {
 
 // Year labels on the shared month axis, with a bracket over the linked months.
 function drawYearAxis(host, o) {
-  const { months, cols, linkedFrom } = o;
+  const { months, cols, source } = o;
   const H = 40;
   const svg = makeSvg(host, cols.W, H, '');
   svg.setAttribute('aria-hidden', 'true');
@@ -154,8 +168,9 @@ function drawYearAxis(host, o) {
       t.textContent = year;
     }
   });
-  if (linkedFrom != null && linkedFrom < months.length) {
-    const x1 = cols.x(linkedFrom) + 0.5, x2 = cols.x(months.length - 1) + cols.w(months.length - 1) - 0.5;
+  const first = source ? source.indexOf('l') : -1, last = source ? source.lastIndexOf('l') : -1;
+  if (first >= 0) {
+    const x1 = cols.x(first) + 0.5, x2 = cols.x(last) + cols.w(last) - 0.5;
     svgEl('path', { d: `M${x1},19 V15.5 H${x2} V19`, class: 'bracket' }, svg);
     const t = svgEl('text', { x: x2, y: 11, 'text-anchor': 'end', class: 'axis-label' }, svg);
     t.textContent = T('linked-short');
@@ -163,177 +178,89 @@ function drawYearAxis(host, o) {
   return svg;
 }
 
-// A percent axis drawn on a ratio scale. Values are log changes times 100, so a fall of one half and
-// a doubling sit at the same distance from zero. Tick labels are exact percent changes.
-function pctAxis(values, H, padT, padB) {
-  const present = values.filter(v => v != null);
-  let lo = Math.min(0, ...present), hi = Math.max(0, ...present);
-  const span = Math.max(Math.abs(lo), Math.abs(hi));
-  const set = span < 28 ? [-30, -20, -10, 0, 10, 20, 30, 40]
-    : span < 75 ? [-50, -20, 0, 25, 100]
-    : [-90, -75, -50, 0, 100, 300, 900];
-  const cand = set.map(p => ({ p, v: 100 * Math.log(1 + p / 100) }));
-  const pad = (hi - lo) * 0.05 || 1;
-  // take in the next tick outside the data when it is close
-  cand.forEach(t => {
-    if (t.v < lo && lo - t.v < (hi - lo) * 0.14) lo = t.v;
-    if (t.v > hi && t.v - hi < (hi - lo) * 0.14) hi = t.v;
-  });
+// Estimated growth over the last twelve months, by month, with the calendar-year estimates marked at
+// each December. Projected months are dashed. A preliminary year carries its interval.
+function drawGrowth(host, o) {
+  const { values, source, months, cols, H, marks } = o;
+  const padT = 20, padB = 18;
+  const svg = makeSvg(host, cols.W, H, o.label);
+  const all = values.filter(v => v != null);
+  (marks || []).forEach(m => { if (m.lo != null) all.push(m.lo, m.hi); });
+  let lo = Math.min(0, ...all), hi = Math.max(0, ...all);
+  const pad = (hi - lo) * 0.08 || 1;
   lo -= pad; hi += pad;
   const y = v => padT + (hi - v) / (hi - lo) * (H - padT - padB);
-  return { y, ticks: cand.filter(t => t.v >= lo && t.v <= hi) };
-}
+  const ticks = niceTicks(lo, hi, H < 200 ? 4 : 5);
 
-function drawTickLabels(svg, ticks, y, outside, text) {
-  let lastY = Infinity;
-  ticks.slice().reverse().forEach(t => {
-    const py = Math.round(y(t.v));
-    if (Math.abs(lastY - py) < 14) return;
-    lastY = py;
-    const lab = outside
-      ? svgEl('text', { x: -7, y: py + 4, 'text-anchor': 'end', class: 'axis-label' }, svg)
-      : svgEl('text', { x: 3, y: py - 4, class: 'axis-label tick-label' }, svg);
-    lab.textContent = text(t);
-  });
-}
-
-// Bars for single months and a line for twelve months, on one percent axis.
-function drawChange(host, o) {
-  const { bars, line, source, cols, H } = o;
-  const padT = 16, padB = 6;
-  const svg = makeSvg(host, cols.W, H, o.label);
-  const { y, ticks } = pctAxis(bars.concat(line), H, padT, padB);
   ticks.forEach(t => {
-    if (t.p !== 0) svgEl('line', { x1: 0, x2: cols.W, y1: Math.round(y(t.v)) + 0.5, y2: Math.round(y(t.v)) + 0.5, class: 'grid' }, svg);
+    if (t !== 0) svgEl('line', { x1: 0, x2: cols.W, y1: Math.round(y(t)) + 0.5, y2: Math.round(y(t)) + 0.5, class: 'grid' }, svg);
   });
-
-  // linked span and event marker sit behind the data
-  const firstLinked = source ? source.indexOf('l') : -1;
-  if (firstLinked >= 0) {
-    svgEl('rect', { x: cols.x(firstLinked), y: 0, width: cols.W - cols.x(firstLinked), height: H, class: 'linked-span' }, svg);
-  }
-
-  // bars, rounded at the data end
-  const y0 = y(0);
-  bars.forEach((v, i) => {
-    if (v == null) return;
-    const x = cols.x(i), w = cols.w(i), yv = y(v), r = Math.min(2, w / 2, Math.abs(yv - y0));
-    const d = v >= 0
-      ? `M${x},${y0} V${yv + r} Q${x},${yv} ${x + r},${yv} H${x + w - r} Q${x + w},${yv} ${x + w},${yv + r} V${y0} Z`
-      : `M${x},${y0} V${yv - r} Q${x},${yv} ${x + r},${yv} H${x + w - r} Q${x + w},${yv} ${x + w},${yv - r} V${y0} Z`;
-    const linked = source && source[i] === 'l';
-    svgEl('path', { d, class: 'bar ' + (v >= 0 ? 'pos' : 'neg') + (linked ? ' is-linked' : '') }, svg);
+  // a faint line at each January, so every December mark sits at the right edge of its year
+  months.forEach((ym, i) => {
+    if (i > 0 && ym.endsWith('-01')) svgEl('line', { x1: cols.x(i) + 0.5, x2: cols.x(i) + 0.5, y1: 0, y2: H, class: 'year-line' }, svg);
   });
+  svgEl('line', { x1: 0, x2: cols.W, y1: Math.round(y(0)) + 0.5, y2: Math.round(y(0)) + 0.5, class: 'zero' }, svg);
 
-  svgEl('line', { x1: 0, x2: cols.W, y1: Math.round(y0) + 0.5, y2: Math.round(y0) + 0.5, class: 'zero' }, svg);
-
-  // the twelve-month line, dashed over linked months, with a ring of surface colour under it
-  const seg = (from, to) => {
-    let d = '', pen = false;
-    for (let i = from; i <= to; i++) {
-      if (line[i] == null) { pen = false; continue; }
-      d += (pen ? 'L' : 'M') + cols.mid(i).toFixed(1) + ',' + y(line[i]).toFixed(1);
-      pen = true;
-    }
-    return d;
-  };
-  const n = line.length;
-  const cut = firstLinked >= 0 ? firstLinked : n;
-  const solid = seg(0, Math.min(cut, n - 1)), dashed = cut < n ? seg(Math.max(cut, 0), n - 1) : '';
-  if (solid) { svgEl('path', { d: solid, class: 'line-ring' }, svg); }
-  if (dashed) { svgEl('path', { d: dashed, class: 'line-ring' }, svg); }
+  const n = values.length;
+  const firstProj = source ? source.indexOf('j') : -1;
+  const cut = firstProj >= 0 ? firstProj : n;
+  const solid = linePath(values, cols, y, 0, cut - 1);
+  const dashed = cut < n ? linePath(values, cols, y, Math.max(cut - 1, 0), n - 1) : '';
+  if (solid) svgEl('path', { d: solid, class: 'line-ring' }, svg);
   if (solid) svgEl('path', { d: solid, class: 'line' }, svg);
-  if (dashed) svgEl('path', { d: dashed, class: 'line is-linked' }, svg);
-  const li = lastValid(line);
-  if (li >= 0) svgEl('circle', { cx: cols.mid(li), cy: y(line[li]), r: 3.5, class: 'line-end' }, svg);
+  if (dashed) svgEl('path', { d: dashed, class: 'line is-proj' }, svg);
 
-  // event marker
-  if (o.marker && o.marker.index >= 0 && o.marker.index < cols.n) {
-    const mx = cols.x(o.marker.index) + 0.5;
-    svgEl('line', { x1: mx, x2: mx, y1: 0, y2: H, class: 'marker' }, svg);
-    const t = svgEl('text', { x: mx - 5, y: 11, 'text-anchor': 'end', class: 'axis-label marker-label' }, svg);
-    t.textContent = o.marker.label;
-  }
+  (marks || []).forEach(m => {
+    const x = cols.mid(m.i), yy = y(m.value);
+    if (m.lo != null) svgEl('line', { x1: x, x2: x, y1: y(m.hi), y2: y(m.lo), class: 'whisker' }, svg);
+    svgEl('circle', { cx: x, cy: yy, r: m.final ? 3.5 : 4.5, class: m.final ? 'mark' : 'mark is-open' }, svg);
+    if (m.text) {
+      // the label goes on the side the line does not come from
+      let k = m.i - 1;
+      while (k > 0 && k > m.i - 4 && values[k] == null) k--;
+      const before = values[Math.max(0, m.i - 3)] != null ? values[Math.max(0, m.i - 3)] : values[k];
+      const above = before == null ? m.value >= 0 : m.value >= before;
+      const t = svgEl('text', {
+        x: x - 6, y: above ? yy - 9 : yy + 17,
+        'text-anchor': 'end', class: 'mark-label' + (m.final ? '' : ' is-now'),
+      }, svg);
+      t.textContent = m.text;
+    }
+  });
 
-  // tick labels last. Inside the plot they carry a halo so they stay readable over the bars.
-  drawTickLabels(svg, ticks, y, o.outside, t => (t.p === 0 ? '0' : fmtPct(t.p, 0)));
+  drawTickLabels(svg, ticks, y, o.outside, t => (t === 0 ? '0' : fmtPct(t, 0)));
   return { svg, y };
 }
 
-// Monthly level, with the linked months dashed and marked.
-function drawLevel(host, o) {
-  const { values, source, cols, H } = o;
-  const padT = 14, padB = 6;
+// The index itself, twelve-month mean of the deviation from 2019.
+function drawIndex(host, o) {
+  const { values, source, months, cols, H } = o;
+  const padT = 14, padB = 8;
   const svg = makeSvg(host, cols.W, H, o.label);
-  const present = values.filter(v => v != null);
-  const hi = Math.max(...present) * 1.06, lo = Math.min(0, ...present);
+  const all = values.filter(v => v != null);
+  let lo = Math.min(0, ...all), hi = Math.max(0, ...all);
+  const pad = (hi - lo) * 0.08 || 1;
+  lo -= pad; hi += pad;
   const y = v => padT + (hi - v) / (hi - lo) * (H - padT - padB);
   const ticks = niceTicks(lo, hi, 4);
-  ticks.forEach(t => svgEl('line', { x1: 0, x2: cols.W, y1: Math.round(y(t)) + 0.5, y2: Math.round(y(t)) + 0.5, class: t === 0 ? 'zero' : 'grid' }, svg));
-  const firstLinked = source ? source.indexOf('l') : -1;
-  if (firstLinked >= 0) svgEl('rect', { x: cols.x(firstLinked), y: 0, width: cols.W - cols.x(firstLinked), height: H, class: 'linked-span' }, svg);
-  const seg = (from, to) => {
-    let d = '', pen = false;
-    for (let i = from; i <= to; i++) {
-      if (values[i] == null) { pen = false; continue; }
-      d += (pen ? 'L' : 'M') + cols.mid(i).toFixed(1) + ',' + y(values[i]).toFixed(1);
-      pen = true;
-    }
-    return d;
-  };
-  const n = values.length, cut = firstLinked >= 0 ? firstLinked : n;
-  const solid = seg(0, Math.min(cut - 1, n - 1)), dashed = cut < n ? seg(Math.max(cut - 1, 0), n - 1) : '';
-  if (solid) svgEl('path', { d: solid, class: 'line thin' }, svg);
-  if (dashed) svgEl('path', { d: dashed, class: 'line thin is-linked' }, svg);
-  if (cols.W / cols.n >= 6) {
-    for (let i = Math.max(cut, 0); i < n; i++) {
-      if (values[i] != null) svgEl('circle', { cx: cols.mid(i), cy: y(values[i]), r: 2.5, class: 'dot-linked' }, svg);
-    }
-  }
-  drawTickLabels(svg, ticks.map(v => ({ v })), y, o.outside, t => fmtNum(t.v, t.v % 1 ? 1 : 0));
-  return { svg, y };
-}
-
-// Weekly bars of the 28-day change.
-function drawWeekly(host, o) {
-  const { values, cols, H } = o;
-  const padT = 14, padB = 6;
-  const svg = makeSvg(host, cols.W, H, o.label);
-  const { y, ticks } = pctAxis(values, H, padT, padB);
-  ticks.forEach(t => { if (t.p !== 0) svgEl('line', { x1: 0, x2: cols.W, y1: Math.round(y(t.v)) + 0.5, y2: Math.round(y(t.v)) + 0.5, class: 'grid' }, svg); });
-  const y0 = y(0);
-  values.forEach((v, i) => {
-    if (v == null) return;
-    const yv = y(v);
-    svgEl('rect', { x: cols.x(i), y: Math.min(y0, yv), width: cols.w(i), height: Math.max(1, Math.abs(yv - y0)), class: 'bar ' + (v >= 0 ? 'pos' : 'neg') }, svg);
+  ticks.forEach(t => {
+    if (t !== 0) svgEl('line', { x1: 0, x2: cols.W, y1: Math.round(y(t)) + 0.5, y2: Math.round(y(t)) + 0.5, class: 'grid' }, svg);
   });
-  svgEl('line', { x1: 0, x2: cols.W, y1: Math.round(y0) + 0.5, y2: Math.round(y0) + 0.5, class: 'zero' }, svg);
-  drawTickLabels(svg, ticks, y, o.outside, t => (t.p === 0 ? '0' : fmtPct(t.p, 0)));
-  return { svg, y };
-}
-
-// Month labels under a weekly chart, one per quarter.
-function drawWeekAxis(host, o) {
-  const { weeks, cols } = o;
-  const H = 20;
-  const svg = makeSvg(host, cols.W, H, '');
-  svg.setAttribute('aria-hidden', 'true');
-  // a label every quarter when there is room, otherwise every half year
-  const everyQuarter = cols.W / (weeks.length / 13) >= 66;
-  let lastKey = '';
-  weeks.forEach((d, i) => {
-    const [y, m] = d.split('-').map(Number);
-    const starts = everyQuarter ? (m - 1) % 3 === 0 : (m - 1) % 6 === 0;
-    const key = y + '-' + m;
-    if (!starts || key === lastKey) return;
-    lastKey = key;
-    const x = cols.x(i);
-    if (i === 0 || x > cols.W - 44) return;
-    svgEl('line', { x1: x + 0.5, x2: x + 0.5, y1: 0, y2: 5, class: 'axis-tick' }, svg);
-    const t = svgEl('text', { x: x + 4, y: 14, class: 'axis-label' }, svg);
-    t.textContent = MONTH_SHORT[getLang()][m - 1] + ' ' + y;
+  months.forEach((ym, i) => {
+    if (i > 0 && ym.endsWith('-01')) svgEl('line', { x1: cols.x(i) + 0.5, x2: cols.x(i) + 0.5, y1: 0, y2: H, class: 'year-line' }, svg);
   });
-  return svg;
+  svgEl('line', { x1: 0, x2: cols.W, y1: Math.round(y(0)) + 0.5, y2: Math.round(y(0)) + 0.5, class: 'zero' }, svg);
+  const n = values.length;
+  const firstProj = source ? source.indexOf('j') : -1;
+  const cut = firstProj >= 0 ? firstProj : n;
+  const solid = linePath(values, cols, y, 0, cut - 1);
+  const dashed = cut < n ? linePath(values, cols, y, Math.max(cut - 1, 0), n - 1) : '';
+  if (solid) svgEl('path', { d: solid, class: 'line' }, svg);
+  if (dashed) svgEl('path', { d: dashed, class: 'line is-proj' }, svg);
+  const li = Math.min(lastValid(values), cut - 1);
+  if (li >= 0) svgEl('circle', { cx: cols.mid(li), cy: y(values[li]), r: 3.5, class: 'mark' }, svg);
+  drawTickLabels(svg, ticks, y, o.outside, t => (t === 0 ? '2019' : fmtSigned(t, 0)));
+  return { svg, y };
 }
 
 // ── Hover layer ─────────────────────────────────────────────────────
@@ -418,6 +345,56 @@ async function loadData(path) {
 }
 
 function showLoadError(target, err) {
-  console.error('[smog-tracker]', err);
-  target.innerHTML = '<p class="load-error">' + T('load-error') + '</p>';
+  console.error('[isae]', err);
+  target.innerHTML = '<span class="load-error">' + T('load-error') + '</span>';
+}
+
+// ── Pieces shared by the home page and the department pages ─────────
+
+// The latest annual estimate of a unit, and the words that describe what it rests on.
+function latestAnnual(unit) { return unit.annual[unit.annual.length - 1]; }
+
+function statementHtml(unit, place) {
+  const a = latestAnnual(unit);
+  const key = Number(Math.abs(a.growth).toFixed(1)) === 0 ? 'statement-flat' : a.growth < 0 ? 'statement-fall' : 'statement-rise';
+  return T(key, { place, value: fmtPctAbs(a.growth), year: a.year });
+}
+
+function basisHtml(unit, isae) {
+  const a = latestAnnual(unit);
+  const y = String(a.year);
+  let out;
+  if (a.projected === 0) out = T('basis-final', { year: y });
+  else {
+    const lastObs = y + '-' + String(a.observed).padStart(2, '0');
+    const firstProj = addMonths(lastObs, 1);
+    out = a.projected === 1
+      ? T('basis-one', { from: MONTH_NAMES[getLang()][0], to: monthName(lastObs), proj: monthName(firstProj) })
+      : T('basis-many', { from: MONTH_NAMES[getLang()][0], to: monthName(lastObs), pfrom: monthName(firstProj), pto: MONTH_NAMES[getLang()][11] });
+  }
+  if (a.status !== 'final') out += ' ' + T('basis-interval', { lo: fmtPct(a.lo), hi: fmtPct(a.hi) });
+  return out;
+}
+
+// December marks for the growth chart, over the months shown.
+function decemberMarks(unit, months, showText) {
+  const marks = [];
+  unit.annual.forEach(a => {
+    const i = months.indexOf(a.year + '-12');
+    if (i < 0) return;
+    const final = a.status === 'final';
+    marks.push({ i, value: a.growth, final, lo: final ? null : a.lo, hi: final ? null : a.hi, text: showText || !final ? fmtSigned(a.growth) : '' });
+  });
+  return marks;
+}
+
+function legendKeys(withMarks) {
+  const k = [];
+  if (withMarks) {
+    k.push(`<li><svg width="22" height="12" aria-hidden="true"><path d="M1,9 L8,4 L14,7 L21,3" class="line"/></svg>${T('key-line')}</li>`);
+    k.push(`<li><svg width="22" height="12" aria-hidden="true"><circle cx="11" cy="6" r="3.5" class="mark"/></svg>${T('key-mark')}</li>`);
+  }
+  k.push(`<li><svg width="22" height="12" aria-hidden="true"><rect width="22" height="12" class="cell k-2"/><rect width="22" height="12" class="cell-proj"/></svg>${T('key-proj')}</li>`);
+  k.push(`<li><svg width="22" height="12" aria-hidden="true"><path d="M2.5,10 V5.5 H19.5 V10" class="bracket"/></svg>${T('key-linked')}</li>`);
+  return k.join('');
 }

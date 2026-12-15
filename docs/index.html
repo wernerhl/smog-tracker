@@ -1,18 +1,18 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Smog Tracker Bolivia</title>
-<meta name="description" content="Weekly satellite readings of NO2 over eleven Bolivian urban areas, compared with a year earlier.">
+<title>ISAE Bolivia</title>
+<meta name="description" content="Índice Satelital de Actividad Económica de Bolivia. Estimación del crecimiento anual del PIB, nacional y por departamento, a partir de mediciones satelitales de NO2.">
 <meta name="color-scheme" content="light dark">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect y='1' width='16' height='4' fill='%233b76d3'/%3E%3Crect y='6' width='16' height='4' fill='%23c9ced8'/%3E%3Crect y='11' width='16' height='4' fill='%23a8682d'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect y='1' width='16' height='4' fill='%233b76d3'/%3E%3Crect y='6' width='16' height='4' fill='%23c9ced8'/%3E%3Crect y='11' width='16' height='4' fill='%23c15138'/%3E%3C/svg%3E">
 <link rel="preload" href="fonts/archivo-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <script src="i18n.js"></script>
 </head>
 <body>
-<a class="skip" href="#figure" data-i18n="skip">Skip to the figures</a>
+<a class="skip" href="#departamentos" data-i18n="skip">Ir a las estimaciones</a>
 <svg class="defs" width="0" height="0" aria-hidden="true" focusable="false">
   <defs>
     <pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -24,80 +24,88 @@
 <header class="mast wrap">
   <a class="brand" href="./">
     <svg class="brand-mark" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect y="1" width="16" height="4" class="m1"/><rect y="6" width="16" height="4" class="m2"/><rect y="11" width="16" height="4" class="m3"/></svg>
-    <span class="brand-name">Smog Tracker</span> <span class="brand-place">Bolivia</span>
+    <span class="brand-name">ISAE</span> <span class="brand-place">Bolivia</span>
   </a>
-  <nav class="mast-nav" aria-label="Site">
-    <a href="#method" data-i18n="nav-method">Method</a>
-    <a href="#sources" data-i18n="nav-data">Data</a>
-    <button type="button" id="lang-toggle">Español</button>
-    <button type="button" id="theme-toggle">Dark</button>
+  <nav class="mast-nav" aria-label="Sitio">
+    <a href="#que-es" data-i18n="nav-what">Qué es</a>
+    <a href="#departamentos" data-i18n="nav-depts">Departamentos</a>
+    <a href="#metodo" data-i18n="nav-method">Método</a>
+    <button type="button" id="lang-toggle">English</button>
+    <button type="button" id="theme-toggle">Oscuro</button>
   </nav>
 </header>
 
 <main class="wrap">
   <section class="lead">
-    <h1 class="statement" id="statement">Smog Tracker Bolivia</h1>
+    <p class="brand-full" data-i18n="brand-full">Índice Satelital de Actividad Económica</p>
+    <h1 class="statement" id="statement">ISAE Bolivia</h1>
+    <p class="basis" id="basis"></p>
     <dl class="readings" id="readings"></dl>
-    <p class="caveat" data-i18n="r-caveat"></p>
+    <p class="caveat" id="updated"></p>
   </section>
 
-  <section class="figure" id="figure" aria-labelledby="fig-title">
-    <div class="fig-head">
-      <h2 id="fig-title" data-i18n="fig-title">Change against a year earlier, national and by city</h2>
-      <div class="modes" role="group" aria-labelledby="mode-label">
-        <span id="mode-label" data-i18n="mode-label">City bands show</span>
-        <button type="button" data-mode="12" aria-pressed="true" data-i18n="mode-12">12 months</button>
-        <button type="button" data-mode="3" aria-pressed="false" data-i18n="mode-3">3 months</button>
-        <button type="button" data-mode="1" aria-pressed="false" data-i18n="mode-1">1 month</button>
-      </div>
+  <section class="what" id="que-es" aria-labelledby="what-title">
+    <div class="what-text">
+      <h2 id="what-title" data-i18n="what-title">Qué es el ISAE</h2>
+      <p data-i18n="what-1"></p>
+      <p id="what-2"></p>
+      <p id="what-3"></p>
+      <p data-i18n="what-4"></p>
     </div>
+    <figure class="what-chart">
+      <figcaption data-i18n="index-title">ISAE de Bolivia</figcaption>
+      <div class="chart" id="chart-index"><div class="plot-axis"></div><div class="plot"></div></div>
+      <p class="chart-note" data-i18n="index-note"></p>
+    </figure>
+  </section>
+
+  <section class="figure" id="departamentos" aria-labelledby="fig-title">
+    <h2 id="fig-title" data-i18n="fig-title">Crecimiento estimado por el ISAE, Bolivia y departamentos</h2>
     <div class="legend" id="legend"></div>
     <div class="fig-body" id="fig-body"><div id="fig-rows"></div></div>
     <p class="fig-note" id="fig-note"></p>
     <details class="fig-table">
-      <summary data-i18n="table-toggle">Show the latest figures as a table</summary>
+      <summary data-i18n="table-toggle">Ver las estimaciones anuales en una tabla</summary>
       <div class="table-scroll" id="table-host"></div>
-      <button type="button" class="text-button" id="csv-all" data-i18n="csv-all">Download all cities and months (CSV)</button>
+      <button type="button" class="text-button" id="csv-all" data-i18n="csv-all">Descargar todas las series (CSV)</button>
     </details>
   </section>
 
   <div class="notes">
-    <section id="method" aria-labelledby="method-title">
-      <h2 id="method-title" data-i18n="method-title">How the figures are built</h2>
+    <section id="metodo" aria-labelledby="method-title">
+      <h2 id="method-title" data-i18n="method-title">Cómo se construye</h2>
       <ol class="steps">
         <li data-i18n="step-1"></li>
         <li data-i18n="step-2"></li>
-        <li id="step-3"></li>
+        <li data-i18n="step-3"></li>
         <li id="step-4"></li>
-        <li data-i18n="step-5"></li>
+        <li id="step-5"></li>
+        <li id="step-6"></li>
       </ol>
     </section>
     <div class="notes-side">
       <section id="limits" aria-labelledby="limits-title">
-        <h2 id="limits-title" data-i18n="limits-title">What to keep in mind</h2>
+        <h2 id="limits-title" data-i18n="limits-title">Qué tener en cuenta</h2>
         <p data-i18n="limit-1"></p>
         <p data-i18n="limit-2"></p>
         <p data-i18n="limit-3"></p>
       </section>
-      <section id="sources" aria-labelledby="sources-title">
-        <h2 id="sources-title" data-i18n="sources-title">Sources and licence</h2>
+      <section id="fuentes" aria-labelledby="sources-title">
+        <h2 id="sources-title" data-i18n="sources-title">Artículo, fuentes y licencia</h2>
+        <p class="cite" data-i18n="paper-cite"></p>
         <p id="sources-data"></p>
-        <p><span data-i18n="sources-paper">Companion to Hernani-Limarino, W. and Eid, A. (2026).</span>
-          <a href="https://papers.ssrn.com/sol3/papers.cfm?abstract_id=6674101"><cite>Smog, Not Lights. Tracking Bolivia’s 2024–2026 Recession from Space</cite></a>.</p>
         <ul class="links">
-          <li><a href="https://github.com/wernerhl/smog-tracker" data-i18n="link-repo">Code and data on GitHub</a></li>
-          <li><a href="data/dashboard.json" data-i18n="link-json">Data file of this site (JSON)</a></li>
+          <li><a href="https://github.com/wernerhl/smog-tracker" data-i18n="link-repo">Código y datos en GitHub</a></li>
+          <li><a href="data/dashboard.json" data-i18n="link-json">Archivo de datos de este sitio (JSON)</a></li>
         </ul>
       </section>
     </div>
   </div>
 </main>
 
-<footer class="wrap foot">
-  <p id="updated"></p>
-</footer>
+<footer class="wrap foot"></footer>
 
-<noscript><p class="wrap">This page needs JavaScript to draw the figures. The data are in data/dashboard.json.</p></noscript>
+<noscript><p class="wrap">Esta página necesita JavaScript para dibujar los gráficos. Los datos están en data/dashboard.json.</p></noscript>
 <script src="charts.js"></script>
 <script src="app.js"></script>
 </body>

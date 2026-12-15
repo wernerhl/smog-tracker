@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cochabamba, ISAE Bolivia</title>
+<meta name="description" content="Índice Satelital de Actividad Económica del departamento de Cochabamba, Bolivia. Estimación del crecimiento anual del PIB a partir de mediciones satelitales de NO2.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect y='1' width='16' height='4' fill='%233b76d3'/%3E%3Crect y='6' width='16' height='4' fill='%23c9ced8'/%3E%3Crect y='11' width='16' height='4' fill='%23c15138'/%3E%3C/svg%3E">
+<link rel="preload" href="../fonts/archivo-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../style.css">
+<script src="../i18n.js"></script>
+</head>
+<body>
+<a class="skip" href="#charts" data-i18n="skip">Ir a las estimaciones</a>
+<svg class="defs" width="0" height="0" aria-hidden="true" focusable="false">
+  <defs>
+    <pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="1.5" height="4" class="hatch-line"/>
+    </pattern>
+  </defs>
+</svg>
+
+<header class="mast wrap">
+  <a class="brand" href="../">
+    <svg class="brand-mark" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect y="1" width="16" height="4" class="m1"/><rect y="6" width="16" height="4" class="m2"/><rect y="11" width="16" height="4" class="m3"/></svg>
+    <span class="brand-name">ISAE</span> <span class="brand-place">Bolivia</span>
+  </a>
+  <nav class="mast-nav" aria-label="Sitio">
+    <a class="nav-back" href="../" data-i18n="back">Bolivia y todos los departamentos</a>
+    <button type="button" id="lang-toggle">English</button>
+    <button type="button" id="theme-toggle">Oscuro</button>
+  </nav>
+</header>
+
+<main class="wrap">
+  <section class="lead">
+    <p class="back"><a href="../" data-i18n="back">Bolivia y todos los departamentos</a></p>
+    <p class="brand-full" data-i18n="brand-full">Índice Satelital de Actividad Económica</p>
+    <h1 class="statement" id="statement">Cochabamba</h1>
+    <p class="basis" id="basis"></p>
+    <dl class="readings" id="readings"></dl>
+    <dl class="facts" id="facts"></dl>
+    <p class="caveat" id="smoke-note" hidden></p>
+    <p class="caveat" id="updated"></p>
+  </section>
+
+  <div id="charts">
+    <section class="chart-block" aria-labelledby="c-growth">
+      <h2 id="c-growth" data-i18n="c-growth">Crecimiento estimado</h2>
+      <ul class="keys" id="keys-growth"></ul>
+      <div class="chart" id="chart-growth"><div class="plot-axis"></div><div class="plot"></div></div>
+    </section>
+    <section class="chart-block" aria-labelledby="c-index">
+      <h2 id="c-index" data-i18n="index-title-dept">ISAE</h2>
+      <div class="chart" id="chart-index"><div class="plot-axis"></div><div class="plot"></div></div>
+      <p class="chart-note" data-i18n="index-note"></p>
+    </section>
+  </div>
+
+  <div class="tables">
+    <section class="data-table" aria-labelledby="ta-title">
+      <h2 id="ta-title" data-i18n="ta-title">Estimaciones anuales</h2>
+      <div class="table-scroll" id="annual-host"></div>
+    </section>
+    <section class="data-table" aria-labelledby="tb-title">
+      <h2 id="tb-title" data-i18n="tb-title">Últimos 24 meses</h2>
+      <div class="table-scroll" id="monthly-host"></div>
+      <button type="button" class="text-button" id="csv-dl" data-i18n="csv-unit">Descargar todos los meses (CSV)</button>
+    </section>
+  </div>
+
+  <nav class="others" aria-labelledby="others-title">
+    <h2 id="others-title" data-i18n="others">Otros departamentos</h2>
+    <ul id="others"></ul>
+  </nav>
+</main>
+
+<footer class="wrap foot"></footer>
+
+<script>window.UNIT_ID = "cochabamba";</script>
+<script src="../charts.js"></script>
+<script src="../dept.js"></script>
+</body>
+</html>

@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """
-Generate docs/data/dashboard.json and the city pages from the computed indicators.
+Generate docs/data/dashboard.json and the department pages from the computed indicators.
 
-All changes in the JSON are log changes times 100, as in the paper. The site
-converts them to percent changes for display.
+The site reads the `isae` block. Growth figures in it are estimates of GDP growth
+in percent, the elasticity of the paper times the change in the index.
 
-Schema 2 keeps every key of the first schema and adds
-  months, weeks                 shared time indexes
-  national.series, .weekly      full monthly and weekly series
-  metros[id].series, .weekly    the same per city, with source and valid days
+The `national` and `metros` blocks keep the NO2 series by urban area of the
+earlier versions of the file. Changes in those blocks are log changes times 100.
 """
 import json
 import os
@@ -152,6 +150,70 @@ for roi_id, meta in ROI_META.items():
         "weekly": {"yoy_28d": col(mw.yoy_28d.reindex(week_index))},
     }
 
+# ── ISAE by department and for Bolivia ──────────────────────────────
+isae_m = pd.read_csv("data/isae/isae_monthly.csv", parse_dates=["date"])
+isae_a = pd.read_csv("data/isae/isae_annual.csv")
+monthly_src = pd.read_csv("data/monthly/monthly_no2.csv", parse_dates=["date"])
+days = monthly_src[monthly_src.source == "linked"].pivot(index="date", columns="roi", values="n_days_daily")
+
+isae_index = pd.DatetimeIndex(sorted(isae_m.date.unique()))
+isae_months = [d.strftime("%Y-%m") for d in isae_index]
+CODE = {"paper": "p", "linked": "l", "projected": "j"}
+ROI_NAME = {r["id"]: r["name"] for r in cfg["rois"]}
+
+
+def slug(name):
+    import re
+    import unicodedata
+    t = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "_", t.lower()).strip("_")
+
+
+unit_cities = {"bolivia": [r["id"] for r in cfg["rois"]]}
+unit_name = {"bolivia": "Bolivia"}
+for r in cfg["rois"]:
+    unit_cities.setdefault(slug(r["dept"]), []).append(r["id"])
+    unit_name[slug(r["dept"])] = r["dept"]
+
+units = {}
+for uid, cities in unit_cities.items():
+    um = isae_m[isae_m.unit == uid].set_index("date").reindex(isae_index)
+    ua = isae_a[isae_a.unit == uid].sort_values("year")
+    pop_u = sum(ROI_META[c]["pop"] for c in cities)
+    min_days = days.reindex(columns=cities).min(axis=1).reindex(isae_index)
+    units[uid] = {
+        "name": unit_name[uid],
+        "weight": round(pop_u / POP_TOTAL, 4),
+        "cities": [{"id": c, "name": ROI_NAME[c], "share": round(ROI_META[c]["pop"] / pop_u, 3)} for c in cities],
+        "isae": col(um.isae),
+        "growth_12m": col(um.growth_12m),
+        "source": "".join(CODE.get(v, "-") for v in um.source.fillna("-")),
+        "min_days": [int(v) if pd.notna(v) else None for v in min_days],
+        "annual": [
+            {"year": int(r.year), "growth": safe(r.growth), "lo": safe(r.lo), "hi": safe(r.hi),
+             "observed": int(r.months_observed), "projected": int(r.months_projected), "status": r.status,
+             "growth_smoke": safe(r.growth_smoke_adjusted), "lo_smoke": safe(r.lo_smoke_adjusted),
+             "hi_smoke": safe(r.hi_smoke_adjusted)}
+            for r in ua.itertuples()
+        ],
+    }
+
+nat_a = isae_a[isae_a.unit == "bolivia"].sort_values("year").iloc[-1]
+observed = isae_m[(isae_m.unit == "bolivia") & (isae_m.source != "projected")].date.max()
+dept_order = sorted((u for u in units if u != "bolivia"), key=lambda u: -units[u]["weight"])
+isae = {
+    "elasticity": cfg.get("elasticity", {"b": 0.545, "se": 0.103}),
+    "min_months": int(cfg.get("min_months_for_annual", 6)),
+    "year": int(nat_a.year),
+    "status": nat_a.status,
+    "months_observed": int(nat_a.months_observed),
+    "months_projected": int(nat_a.months_projected),
+    "last_observed_month": observed.strftime("%Y-%m"),
+    "months": isae_months,
+    "order": dept_order,
+    "units": units,
+}
+
 # ── Write ───────────────────────────────────────────────────────────
 out = {
     "schema": 2,
@@ -162,12 +224,24 @@ out = {
     "gasolinazo_date": cfg.get("gasolinazo_date", "2025-12-17"),
     "reference_year": cfg.get("reference_year", 2019),
     "low_coverage_days": LOW_COVERAGE_DAYS,
-    "note": "All changes are log changes times 100. yoy = month against the same month a year earlier. "
+    "paper": {
+        "authors": "Hernani-Limarino, W. and Eid, A.",
+        "year": 2026,
+        "title": "Smog, Not Lights. Tracking Bolivia's 2024-2026 Recession from Space",
+        "journal": "Revista Latinoamericana de Desarrollo Económico",
+        "volume": 24, "issue": 46, "pages": "9-56",
+        "doi": "10.35319/lajed.202646643",
+    },
+    "note": "isae: growth figures are estimates of GDP growth in percent, the elasticity times the change "
+            "in the index over twelve months; isae is the twelve-month mean of 100 x the log deviation of "
+            "NO2 from 2019; source p = the paper's panel, l = linked through the daily files, j = projected. "
+            "national and metros: NO2 by urban area, all changes are log changes times 100. yoy = month against the same month a year earlier. "
             "trailing_yoy = mean of the last twelve months against the mean of the twelve before. "
             "centered_yoy = the same on a centred window. yoy_28d = last 28 days against the 28 days "
             "ending 364 days earlier. source: p = the paper's panel, l = linked through the daily files, "
             "m = missing. Linked months keep the level of the panel and carry the year-on-year change "
             "measured in the daily files.",
+    "isae": isae,
     "months": months,
     "weeks": weeks,
     "national": national,
@@ -193,14 +267,37 @@ with open("docs/data/dashboard.json", "w", encoding="utf-8") as f:
 json.load(open("docs/data/dashboard.json", encoding="utf-8"))  # must parse
 print(f"Wrote docs/data/dashboard.json ({len(metros)} cities, {len(months)} months, {len(weeks)} weeks)")
 
-# ── City pages ──────────────────────────────────────────────────────
-with open(os.path.join("extraction", "city_page.html"), encoding="utf-8") as f:
+# ── Department pages, and redirects from the earlier city pages ─────
+with open(os.path.join("extraction", "department_page.html"), encoding="utf-8") as f:
     template = f.read()
 
+dept_dir = os.path.join("docs", "departamentos")
+os.makedirs(dept_dir, exist_ok=True)
+for uid in dept_order:
+    html = template.replace("__UNIT_ID__", uid).replace("__UNIT_NAME__", unit_name[uid])
+    with open(os.path.join(dept_dir, f"{uid}.html"), "w", encoding="utf-8") as f:
+        f.write(html)
+
+REDIRECT = """<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__CITY__, ISAE Bolivia</title>
+<meta http-equiv="refresh" content="0; url=../departamentos/__UNIT_ID__.html">
+<link rel="canonical" href="../departamentos/__UNIT_ID__.html">
+</head>
+<body>
+<p><a href="../departamentos/__UNIT_ID__.html">ISAE, __UNIT_NAME__</a></p>
+</body>
+</html>
+"""
 metros_dir = os.path.join("docs", "metros")
 os.makedirs(metros_dir, exist_ok=True)
 for roi in cfg["rois"]:
-    html = template.replace("__ROI_ID__", roi["id"]).replace("__ROI_NAME__", roi["name"])
+    uid = slug(roi["dept"])
+    html = (REDIRECT.replace("__CITY__", roi["name"]).replace("__UNIT_ID__", uid)
+            .replace("__UNIT_NAME__", unit_name[uid]))
     with open(os.path.join(metros_dir, f"{roi['id']}.html"), "w", encoding="utf-8") as f:
         f.write(html)
-print(f"Wrote {len(cfg['rois'])} city pages")
+print(f"Wrote {len(dept_order)} department pages and {len(cfg['rois'])} redirects")
