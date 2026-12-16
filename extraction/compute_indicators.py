@@ -1,31 +1,57 @@
 #!/usr/bin/env python3
 """
-Compute the paper's recession indicator + weekly early-warning supplement.
+Compute the monthly indicator of the paper and the weekly supplement.
 
-CRITICAL DESIGN DECISION:
-  The paper's pre-extracted monthly data (data/paper/s5p_no2_monthly.csv)
-  uses rectangular ROIs and specific QA filtering that produce different
-  absolute NO₂ values than the daily GEE backfill (which uses circular
-  buffers). To reproduce the paper's figures exactly, we use the paper's
-  monthly CSV as the authoritative source for the historical period
-  (Jul 2018 through its last month). The daily backfill is used ONLY
-  for months beyond the paper's coverage, aggregated to monthly means
-  with the same min-valid-days threshold.
+Two extractions of the same product (Sentinel-5P TROPOMI OFFL L3 NO2) are used.
 
-Reads:
-  data/paper/s5p_no2_monthly.csv    ← THE PAPER'S ACTUAL DATA (authoritative)
-  data/raw/tropomi_daily_*.csv      ← daily backfill (for new months only)
+  data/paper/s5p_no2_monthly.csv   The paper's city-month panel. Rectangles
+                                   centred on each city. Authoritative for
+                                   every month it covers.
+  data/raw/tropomi_daily_*.csv     Daily readings pulled every week. Circles
+                                   of radius buffer_km around the same centres.
 
-Writes:
-  data/monthly/monthly_no2.csv
-  data/monthly/centered_12m.csv
-  data/weekly/weekly_28d.csv
-  data/national/national_monthly.csv
-  data/national/national_weekly.csv
+The two footprints give different NO2 levels for the same city and month, so
+a level from the daily files cannot be placed next to a level from the panel.
+Months after the panel are therefore LINKED. For a city c and a month M after
+the panel,
+
+    value(c, M) = value(c, M - 12) * daily(c, M) / daily(c, M - 12)
+
+where value(c, M - 12) is the panel value, or an earlier linked value once the
+panel is more than a year old, and daily(c, .) is the monthly mean of the daily
+readings. A linked month carries the year-on-year change measured within the
+daily files, on one footprint, and keeps the level of the panel.
+
+Rules
+  * A month enters when the daily files reach past its last day.
+  * A city-month is linked when it has at least MIN_DAYS_LINK valid days in the
+    month and in the base month. Months under LOW_COVERAGE_DAYS are flagged.
+  * A city-month that cannot be linked is recorded missing and is never
+    imputed. The national change for that month is then measured on the cities
+    present in both years.
+  * Several orbits can cover a city on one day. They are averaged into one
+    daily value before any monthly or 28-day mean.
+
+Reads
+  config.json
+  data/paper/s5p_no2_monthly.csv
+  data/raw/tropomi_daily_*.csv
+
+Writes
+  data/monthly/monthly_no2.csv        city-month levels, with source and coverage
+  data/monthly/centered_12m.csv       city indicators
+  data/national/national_monthly.csv  national indicators
+  data/weekly/weekly_28d.csv          city 28-day change against a year earlier
+  data/national/national_weekly.csv   national 28-day change against a year earlier
+  data/monthly/daily_circles_monthly.csv  monthly means of the daily readings
+  data/isae/isae_monthly.csv, data/isae/isae_annual.csv  written by isae.py
 """
-import json, glob, os
-import pandas as pd
+import glob
+import json
+import os
+
 import numpy as np
+import pandas as pd
 
 # ── Config ──────────────────────────────────────────────────────────
 with open("config.json") as f:
@@ -33,191 +59,221 @@ with open("config.json") as f:
 
 POP = {r["id"]: r["pop"] for r in cfg["rois"]}
 ROI_IDS = list(POP.keys())
-MIN_DAYS_MONTH = 15
-MIN_DAYS_28D = 10
-REF_YEAR = 2019
+W = pd.Series(POP, dtype=float)
+W = W / W.sum()
+
+MIN_DAYS_LINK = 5         # valid days needed in the month and in its base month
+LOW_COVERAGE_DAYS = 15    # the paper's threshold; months below it are flagged
+MAX_LINK_YEARS = 3        # how far back a base month is looked for
+MIN_DAYS_28D = 10         # valid days needed in a 28-day window
+MIN_WEIGHT_28D = 0.75     # population share needed for a national 28-day value
+REF_YEAR = str(cfg.get("reference_year", 2019))
 
 for d in ["data/monthly", "data/weekly", "data/national"]:
     os.makedirs(d, exist_ok=True)
 
-# ── 1. Load the paper's monthly data (authoritative) ────────────────
-paper_path = "data/paper/s5p_no2_monthly.csv"
-paper = pd.read_csv(paper_path, parse_dates=["date"])
-paper = paper[paper.roi.isin(ROI_IDS)].copy()
-paper = paper.rename(columns={"no2_tropos_col_mol_m2": "no2_mean"})
-paper["month"] = paper.date.dt.to_period("M")
-paper_last_month = paper.date.max()
-print(f"Paper monthly data: {len(paper)} obs, {paper.date.min().date()} to {paper_last_month.date()}")
 
-# ── 2. Load daily backfill for months AFTER the paper ───────────────
-frames = []
-for path in sorted(glob.glob("data/raw/tropomi_daily_*.csv")):
-    df = pd.read_csv(path, parse_dates=["date"])
-    frames.append(df)
+# ── 1. The paper's monthly panel (authoritative) ────────────────────
+paper = pd.read_csv("data/paper/s5p_no2_monthly.csv", parse_dates=["date"])
+paper = paper[paper.roi.isin(ROI_IDS)].rename(columns={"no2_tropos_col_mol_m2": "no2_mean"})
+assert not paper.duplicated(["roi", "date"]).any(), "duplicate city-months in the paper panel"
+panel = paper.pivot(index="date", columns="roi", values="no2_mean")[ROI_IDS].sort_index()
+panel_last = panel.index.max()
+print(f"Paper panel: {panel.notna().sum().sum()} city-months, "
+      f"{panel.index.min():%Y-%m} to {panel_last:%Y-%m}")
 
-new_monthly = pd.DataFrame()
-if frames:
-    daily = pd.concat(frames, ignore_index=True)
-    daily = daily[daily.roi.isin(ROI_IDS)].copy()
-    daily = daily.dropna(subset=["no2_mol_m2"])
-    # Only keep days AFTER the paper's last month
-    daily = daily[daily.date > paper_last_month].copy()
 
-    if len(daily) > 0:
-        daily["month"] = daily.date.dt.to_period("M")
-        new_monthly = (
-            daily.groupby(["month", "roi"])
-            .agg(no2_mean=("no2_mol_m2", "mean"), n_days=("no2_mol_m2", "count"))
-            .reset_index()
-        )
-        new_monthly = new_monthly[new_monthly.n_days >= MIN_DAYS_MONTH].copy()
-        new_monthly["date"] = new_monthly.month.dt.to_timestamp()
-        print(f"New months from daily backfill: {len(new_monthly)} ROI-months "
-              f"({new_monthly.date.min().date()} to {new_monthly.date.max().date()})")
-    else:
-        print("No daily data beyond paper's coverage yet.")
+# ── 2. Daily readings: one value per city and day ───────────────────
+frames = [pd.read_csv(p, parse_dates=["date"]) for p in sorted(glob.glob("data/raw/tropomi_daily_*.csv"))]
+have_daily = len(frames) > 0
+if have_daily:
+    raw = pd.concat(frames, ignore_index=True)
+    raw = raw[raw.roi.isin(ROI_IDS)]
+    last_day = raw.date.max()                      # last day the extraction reached
+    valid = raw.dropna(subset=["no2_mol_m2"])
+    # several orbits on one day -> one daily value
+    daily = (valid.groupby(["date", "roi"]).no2_mol_m2.mean()
+             .unstack("roi").reindex(columns=ROI_IDS))
+    daily = daily.reindex(pd.date_range(daily.index.min(), last_day, freq="D"))
+    daily.index.name = "date"
+    print(f"Daily readings: {int(daily.notna().sum().sum())} city-days, "
+          f"{daily.index.min():%Y-%m-%d} to {last_day:%Y-%m-%d}")
+
+    month_of = daily.index.to_period("M").to_timestamp()
+    d_mean = daily.groupby(month_of).mean()        # monthly mean of daily values
+    d_days = daily.notna().groupby(month_of).sum() # valid days in the month
+    # a month is closed when the extraction has reached past its last day
+    closed = [m for m in d_mean.index if (m + pd.offsets.MonthEnd(0)) < last_day]
+    d_mean, d_days = d_mean.loc[closed], d_days.loc[closed]
 else:
-    print("No daily backfill files found.")
+    print("No daily files found. Only the paper panel is used.")
+    d_mean = pd.DataFrame(columns=ROI_IDS, dtype=float)
+    d_days = pd.DataFrame(columns=ROI_IDS, dtype=float)
 
-# ── 3. Combine: paper (authoritative) + new months ──────────────────
-paper_slim = paper[["date", "roi", "no2_mean", "month"]].copy()
-if len(new_monthly) > 0:
-    new_slim = new_monthly[["date", "roi", "no2_mean", "month"]].copy()
-    monthly = pd.concat([paper_slim, new_slim], ignore_index=True)
-else:
-    monthly = paper_slim.copy()
 
-monthly = monthly.sort_values(["roi", "date"]).reset_index(drop=True)
-monthly.to_csv("data/monthly/monthly_no2.csv", index=False)
-print(f"Combined monthly: {len(monthly)} ROI-months")
-
-# ── 4. National pop-weighted monthly ────────────────────────────────
-def pop_weighted_monthly(monthly_df):
-    rows = []
-    for date, g in monthly_df.groupby("date"):
-        avail = g[g.roi.isin(POP)].dropna(subset=["no2_mean"])
-        if len(avail) == 0:
-            continue
-        w = np.array([POP[r] for r in avail.roi])
-        w = w / w.sum()
-        rows.append({
-            "date": date,
-            "no2": np.sum(w * avail.no2_mean.values),
-            "n_rois": len(avail),
-        })
-    return pd.DataFrame(rows).set_index("date").sort_index()
-
-natl_m = pop_weighted_monthly(monthly)
-
-# ── 5. Centered 12-month rolling = THE PAPER'S INDICATOR ───────────
-ref_2019 = natl_m.loc["2019":"2019", "no2"].mean()
-print(f"Reference 2019 national NO2: {ref_2019:.6e} mol/m2")
-
-natl_m["log_no2"] = np.log(natl_m.no2)
-
-# CRITICAL: reference must be mean(log(NO2)) not log(mean(NO2))
-# Jensen's inequality: log(mean(x)) > mean(log(x)) for any variable x
-# Using log(mean) shifts ALL readings by ~6.6 log points
-ref_log_2019 = natl_m.loc["2019":"2019", "log_no2"].mean()
-print(f"Reference log(NO2) 2019: {ref_log_2019:.6f} [mean of log, not log of mean]")
-
-natl_m["centered_12m"] = natl_m.log_no2.rolling(12, center=True, min_periods=12).mean()
-natl_m["log_dev_2019"] = (natl_m.centered_12m - ref_log_2019) * 100
-natl_m["centered_yoy"] = (natl_m.centered_12m - natl_m.centered_12m.shift(12)) * 100
-
-# Trailing 12-month
-natl_m["trailing_12m"] = natl_m.log_no2.rolling(12, min_periods=12).mean()
-natl_m["trailing_12m_dev"] = (natl_m.trailing_12m - ref_log_2019) * 100
-natl_m["trailing_yoy"] = (natl_m.trailing_12m - natl_m.trailing_12m.shift(12)) * 100
-
-natl_m.to_csv("data/national/national_monthly.csv")
-
-last_c12 = natl_m.log_dev_2019.dropna()
-last_trail = natl_m.trailing_12m_dev.dropna()
-peak = last_c12.idxmax()
-print(f"National monthly: {len(natl_m)} months")
-print(f"  Centered-12m peak: {peak.strftime('%Y-%m')} at {last_c12.max():+.1f} log pts")
-print(f"  Last centered-12m: {last_c12.iloc[-1]:+.1f} at {last_c12.index[-1].strftime('%Y-%m')}")
-print(f"  Last trailing-12m dev: {last_trail.iloc[-1]:+.1f}")
-
-# ── 6. Per-metro centered 12-month ──────────────────────────────────
-c12_rows = []
-for roi in ROI_IDS:
-    sub = monthly[monthly.roi == roi].set_index("date").sort_index()
-    if len(sub) < 12:
-        continue
-    ref_roi = sub.loc["2019":"2019", "no2_mean"].mean()
-    if np.isnan(ref_roi) or ref_roi <= 0:
-        continue
-    log_s = np.log(sub.no2_mean)
-    # CRITICAL: mean(log) not log(mean) — same Jensen fix as national
-    ref_log_roi = log_s.loc["2019":"2019"].mean()
-    c12 = log_s.rolling(12, center=True, min_periods=12).mean()
-    dev = (c12 - ref_log_roi) * 100
-    c12_yoy = (c12 - c12.shift(12)) * 100
-    t12 = log_s.rolling(12, min_periods=12).mean()
-    t12_yoy = (t12 - t12.shift(12)) * 100
-    for i, (date, row_val) in enumerate(sub.iterrows()):
-        c12_rows.append({
-            "date": date, "roi": roi,
-            "log_dev_2019": float(dev.iloc[i]) if not np.isnan(dev.iloc[i]) else np.nan,
-            "centered_yoy": float(c12_yoy.iloc[i]) if not np.isnan(c12_yoy.iloc[i]) else np.nan,
-            "trailing_yoy": float(t12_yoy.iloc[i]) if not np.isnan(t12_yoy.iloc[i]) else np.nan,
-            "no2_monthly": float(row_val.no2_mean),
-        })
-
-pd.DataFrame(c12_rows).to_csv("data/monthly/centered_12m.csv", index=False)
-print(f"Per-metro centered-12m: {len(c12_rows)} ROI-months")
-
-# ── 7. Weekly 28-day rolling supplement ─────────────────────────────
-# For the weekly supplement, we use the daily backfill (ALL of it,
-# not just post-paper months) because we need daily granularity.
-# The weekly supplement is clearly labeled as "early warning" and
-# is not the headline indicator.
-if frames:
-    daily_all = pd.concat(frames, ignore_index=True)
-    daily_all = daily_all[daily_all.roi.isin(ROI_IDS)].copy()
-    daily_all = daily_all.dropna(subset=["no2_mol_m2"])
-
-    # National daily
-    daily_nat = []
-    for date, g in daily_all.groupby("date"):
-        avail = g[g.roi.isin(POP)]
-        if len(avail) == 0:
-            continue
-        w = np.array([POP[r] for r in avail.roi])
-        w = w / w.sum()
-        daily_nat.append({"date": date, "no2": np.sum(w * avail.no2_mol_m2.values)})
-    daily_nat = pd.DataFrame(daily_nat).set_index("date").sort_index()
-
-    daily_nat["roll_28d"] = daily_nat.no2.rolling(28, min_periods=MIN_DAYS_28D).mean()
-    daily_nat["log_28d"] = np.log(daily_nat.roll_28d)
-    daily_nat["log_28d_lag52w"] = daily_nat.log_28d.shift(364)
-    daily_nat["yoy_28d"] = (daily_nat.log_28d - daily_nat.log_28d_lag52w) * 100
-
-    weekly = daily_nat.resample("W-SUN").last().dropna(subset=["roll_28d"])
-    weekly.to_csv("data/national/national_weekly.csv")
-
-    # Per-metro weekly
-    wk_rows = []
+# ── 3. Link the months after the panel ──────────────────────────────
+level = panel.copy()
+source = pd.DataFrame(np.where(panel.notna(), "paper", "missing"), index=panel.index, columns=panel.columns)
+new_months = [m for m in d_mean.index if m > panel_last]
+for m in new_months:
+    level.loc[m] = np.nan
+    source.loc[m] = "missing"
     for roi in ROI_IDS:
-        sub = daily_all[daily_all.roi == roi].set_index("date").sort_index()
-        if len(sub) < 28:
+        if not (d_days.at[m, roi] >= MIN_DAYS_LINK and d_mean.at[m, roi] > 0):
             continue
-        sub_no2 = sub.no2_mol_m2
-        roll = sub_no2.rolling(28, min_periods=MIN_DAYS_28D).mean()
-        log_roll = np.log(roll)
-        yoy = (log_roll - log_roll.shift(364)) * 100
-        wk = pd.DataFrame({"no2_28d": roll, "yoy_28d": yoy}).resample("W-SUN").last().dropna(subset=["no2_28d"])
-        for date, row in wk.iterrows():
-            wk_rows.append({"date": date, "roi": roi,
-                            "no2_28d": float(row.no2_28d),
-                            "yoy_28d": float(row.yoy_28d)})
+        for k in range(1, MAX_LINK_YEARS + 1):
+            base = m - pd.DateOffset(years=k)
+            if base not in level.index or base not in d_mean.index:
+                continue
+            if (pd.notna(level.at[base, roi]) and d_days.at[base, roi] >= MIN_DAYS_LINK
+                    and d_mean.at[base, roi] > 0):
+                level.at[m, roi] = level.at[base, roi] * d_mean.at[m, roi] / d_mean.at[base, roi]
+                source.at[m, roi] = "linked"
+                break
+level, source = level.sort_index(), source.sort_index()
+assert level.index.is_unique
+assert np.allclose(level.loc[panel.index].values, panel.values, equal_nan=True), "panel months changed"
+if new_months:
+    n_linked = int((source.loc[new_months] == "linked").sum().sum())
+    print(f"Linked months: {new_months[0]:%Y-%m} to {new_months[-1]:%Y-%m}, "
+          f"{n_linked} of {len(new_months) * len(ROI_IDS)} city-months")
 
-    pd.DataFrame(wk_rows).to_csv("data/weekly/weekly_28d.csv", index=False)
-    print(f"Weekly 28-day rolling: {len(weekly)} national weeks")
-    print(f"  Last weekly YoY: {weekly.yoy_28d.iloc[-1]:+.1f}%")
+# valid days in the daily files, for every month they cover
+n_days = d_days.reindex(level.index)
+
+# monthly means of the daily circle readings, kept for the linking check of the ISAE
+circles = pd.DataFrame({"no2_daily_mean": d_mean.stack(future_stack=True),
+                        "n_days": d_days.stack(future_stack=True)}).reset_index()
+circles.columns = ["date", "roi", "no2_daily_mean", "n_days"]
+circles.sort_values(["roi", "date"]).to_csv("data/monthly/daily_circles_monthly.csv", index=False)
+
+long = level.stack(future_stack=True).rename("no2_mean").reset_index()
+long["month"] = long.date.dt.strftime("%Y-%m")
+long["source"] = source.stack(future_stack=True).values
+long["n_days_daily"] = n_days.stack(future_stack=True).values
+long["low_coverage"] = ((long.source == "linked") & (long.n_days_daily < LOW_COVERAGE_DAYS)).astype(int)
+long = long.sort_values(["roi", "date"]).reset_index(drop=True)
+long.to_csv("data/monthly/monthly_no2.csv", index=False)
+print(f"Monthly levels: {int(long.no2_mean.notna().sum())} city-months")
+
+
+# ── 4. National monthly series ──────────────────────────────────────
+def national_level(lv):
+    """Population-weighted level. A month with a missing city takes the change
+    of the cities present in both years and applies it to the level a year earlier."""
+    out = pd.Series(np.nan, index=lv.index)
+    n_present = lv.notna().sum(axis=1)
+    for m in lv.index:
+        row = lv.loc[m]
+        if row.notna().all():
+            out[m] = float((row * W).sum())
+            continue
+        base = m - pd.DateOffset(years=1)
+        if base in lv.index and pd.notna(out.get(base, np.nan)):
+            both = row.notna() & lv.loc[base].notna()
+            if both.any():
+                out[m] = out[base] * (row[both] * W[both]).sum() / (lv.loc[base][both] * W[both]).sum()
+    return out, n_present
+
+
+nat = pd.DataFrame(index=level.index)
+nat.index.name = "date"
+nat["no2"], nat["n_rois"] = national_level(level)
+nat["log_no2"] = np.log(nat.no2)
+
+# the reference is the mean of the logs of 2019, as in the paper
+ref_log = nat.loc[REF_YEAR, "log_no2"].mean()
+nat["centered_12m"] = nat.log_no2.rolling(12, center=True, min_periods=12).mean()
+nat["log_dev_2019"] = (nat.centered_12m - ref_log) * 100
+nat["centered_yoy"] = (nat.centered_12m - nat.centered_12m.shift(12)) * 100
+nat["trailing_12m"] = nat.log_no2.rolling(12, min_periods=12).mean()
+nat["trailing_12m_dev"] = (nat.trailing_12m - ref_log) * 100
+nat["trailing_yoy"] = (nat.trailing_12m - nat.trailing_12m.shift(12)) * 100
+nat["yoy"] = (nat.log_no2 - nat.log_no2.shift(12)) * 100
+nat["source"] = ["paper" if m <= panel_last else "linked" for m in nat.index]
+linked_days = n_days.where(source == "linked")
+nat["min_days_daily"] = linked_days.min(axis=1)
+nat["n_low_coverage"] = (linked_days < LOW_COVERAGE_DAYS).sum(axis=1)
+nat.to_csv("data/national/national_monthly.csv")
+
+t = nat.trailing_yoy.dropna()
+print(f"National monthly: {len(nat)} months, last {nat.index[-1]:%Y-%m}")
+print(f"  Twelve-month change to {t.index[-1]:%Y-%m}: {t.iloc[-1]:+.1f}")
+print(f"  Month against a year earlier, {nat.index[-1]:%Y-%m}: {nat.yoy.iloc[-1]:+.1f}")
+
+
+# ── 5. City indicators ──────────────────────────────────────────────
+rows = []
+for roi in ROI_IDS:
+    lv = level[roi]
+    log_s = np.log(lv)
+    ref_roi = log_s.loc[REF_YEAR].mean()
+    c12 = log_s.rolling(12, center=True, min_periods=12).mean()
+    yoy = (log_s - log_s.shift(12)) * 100
+    # the change of the twelve-month mean equals the mean of the twelve monthly
+    # changes; with a missing month it is taken over the months present (10 or more)
+    t_yoy = yoy.rolling(12, min_periods=10).mean()
+    first = yoy.first_valid_index()
+    if first is not None:
+        t_yoy[t_yoy.index < first + pd.DateOffset(months=11)] = np.nan
+    rows.append(pd.DataFrame({
+        "date": level.index, "roi": roi,
+        "log_dev_2019": ((c12 - ref_roi) * 100).values,
+        "centered_yoy": ((c12 - c12.shift(12)) * 100).values,
+        "trailing_yoy": t_yoy.values,
+        "no2_monthly": lv.values,
+        "yoy": yoy.values,
+        "source": source[roi].values,
+        "n_days_daily": n_days[roi].values,
+    }))
+city = pd.concat(rows, ignore_index=True)
+city.to_csv("data/monthly/centered_12m.csv", index=False)
+print(f"City indicators: {len(city)} city-months")
+
+
+# ── 6. Weekly supplement: the last 28 days against a year earlier ───
+# Computed entirely within the daily files, so one footprint is compared
+# with itself. Windows are 28 calendar days. The comparison window ends
+# 364 days earlier, which keeps the same weekdays.
+if have_daily:
+    roll = daily.rolling(28, min_periods=MIN_DAYS_28D).mean()
+    roll = roll.where(roll > 0)
+    prev = roll.shift(364)
+    yoy28 = np.log(roll / prev) * 100
+
+    both = roll.notna() & prev.notna()
+    num = (roll.where(both) * W).sum(axis=1)
+    den = (prev.where(both) * W).sum(axis=1)
+    share = (both * W).sum(axis=1)
+    natw = pd.DataFrame({
+        "roll_28d": num.where(share > 0),
+        "roll_28d_year_earlier": den.where(share > 0),
+        "n_rois": both.sum(axis=1),
+        "weight_share": share,
+    })
+    natw["yoy_28d"] = (np.log(natw.roll_28d / natw.roll_28d_year_earlier) * 100).where(share >= MIN_WEIGHT_28D)
+    natw.index.name = "date"
+
+    # one row per Sunday, plus the last day reached
+    keep = natw.index[(natw.index.dayofweek == 6) | (natw.index == last_day)]
+    natw_out = natw.loc[keep].dropna(subset=["yoy_28d"])
+    natw_out.to_csv("data/national/national_weekly.csv")
+
+    wk = pd.DataFrame({
+        "no2_28d": roll.loc[keep].stack(future_stack=True),
+        "yoy_28d": yoy28.loc[keep].stack(future_stack=True),
+    }).reset_index().rename(columns={"level_1": "roi"})
+    wk = wk.dropna(subset=["no2_28d"])[["date", "roi", "no2_28d", "yoy_28d"]]
+    wk = wk.sort_values(["roi", "date"]).reset_index(drop=True)
+    wk.to_csv("data/weekly/weekly_28d.csv", index=False)
+    if len(natw_out):
+        print(f"Weekly 28-day: {len(natw_out)} national rows, last {natw_out.index[-1]:%Y-%m-%d} "
+              f"{natw_out.yoy_28d.iloc[-1]:+.1f} on {int(natw_out.n_rois.iloc[-1])} cities")
 else:
-    print("No daily data — skipping weekly supplement.")
+    print("No daily data. Weekly supplement skipped.")
+
+# ── 7. ISAE by department and for Bolivia ───────────────────────────
+import isae  # noqa: E402  (extraction/isae.py)
+isae.main()
 
 print("\nDone.")

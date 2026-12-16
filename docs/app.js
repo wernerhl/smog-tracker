@@ -1,227 +1,212 @@
-// Smog Tracker dashboard — vanilla JS + Chart.js.
-// One national chart: YoY growth of centered + trailing 12-month NO₂.
-// i18n.js must be loaded before this file.
+// Home page. One figure on one month axis: the national chart on top, one band per department below.
+// Depends on i18n.js and charts.js.
 
-console.log('[smog-tracker] app.js loaded');
+let DATA = null;
+let FIG = null;
 
-const PALETTE = {
-  teal:  '#1F6F73',
-  rust:  '#A13D2D',
-  slate: '#3B4A54',
-  ochre: '#C08A3E',
-  grey:  '#b8b8b3',
-  green: '#2f8d4e',
-};
+const I = () => DATA.isae;
+const nat = () => I().units.bolivia;
 
-const fmtDev = v => v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(1);
-const fmtPct = v => v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
+function renderLead() {
+  const a = latestAnnual(nat());
+  document.getElementById('statement').innerHTML = statementHtml(nat(), T('place-bolivia'));
+  document.getElementById('basis').innerHTML = basisHtml(nat(), I());
 
-// ---------- theme toggle (persisted) ----------
-(function initTheme() {
-  const saved = localStorage.getItem('smog-theme');
-  if (saved) document.documentElement.setAttribute('data-theme', saved);
-  document.addEventListener('DOMContentLoaded', () => {
-    const btn = document.getElementById('theme-toggle');
-    if (!btn) return;
-    btn.addEventListener('click', e => {
-      e.preventDefault();
-      const cur = document.documentElement.getAttribute('data-theme');
-      const next = cur === 'dark' ? '' : 'dark';
-      if (next) document.documentElement.setAttribute('data-theme', next);
-      else document.documentElement.removeAttribute('data-theme');
-      localStorage.setItem('smog-theme', next);
+  const rows = [];
+  const months = I().months, lastObs = I().last_observed_month;
+  const g12 = nat().growth_12m[months.indexOf(lastObs)];
+  if (a.projected > 0 && g12 != null) {
+    rows.push([fmtPct(g12), T('r-12', { from: fmtMonth(addMonths(lastObs, -11)), to: fmtMonth(lastObs) })]);
+  }
+  if (a.growth_smoke != null) rows.push([fmtPct(a.growth_smoke), T('r-smoke', { year: a.year })]);
+  const prev = nat().annual.length > 1 ? nat().annual[nat().annual.length - 2] : null;
+  if (prev && prev.status === 'final') rows.push([fmtPct(prev.growth), T('r-prev', { year: prev.year })]);
+  document.getElementById('readings').innerHTML = rows.map(r =>
+    `<div class="reading"><dd>${r[0]}</dd><dt>${r[1]}</dt></div>`).join('');
+
+  document.getElementById('updated').innerHTML = T('updated', {
+    date: fmtDay(DATA.last_updated), through: fmtDay(DATA.data_through), month: fmtMonth(lastObs),
+  });
+}
+
+function renderWhat() {
+  const beta = fmtNum(I().elasticity.b, 3);
+  document.getElementById('what-2').innerHTML = T('what-2', { beta });
+  document.getElementById('what-3').innerHTML = T('what-3', { n: numWord(I().min_months) });
+  document.getElementById('step-4').innerHTML = T('step-4', { beta });
+  document.getElementById('step-5').innerHTML = T('step-5', { n: numWord(I().min_months) });
+  document.getElementById('step-6').innerHTML = T('step-6', { month: fmtMonth(DATA.panel_last_month) });
+  document.getElementById('fig-note').innerHTML = T('fig-note', { month: fmtMonth(DATA.panel_last_month) });
+  document.getElementById('sources-data').innerHTML = T('sources-data', { year: DATA.data_through.slice(0, 4) });
+}
+
+function renderIndexChart() {
+  const host = document.getElementById('chart-index');
+  const plot = host.querySelector('.plot');
+  const W = Math.floor(plot.getBoundingClientRect().width);
+  if (W < 40) return;
+  const u = nat();
+  const i0 = u.isae.findIndex(v => v != null);
+  const months = I().months.slice(i0);
+  const cols = columns(months.length, W);
+  const outside = window.matchMedia('(min-width: 46.01rem)').matches;
+  drawYearAxis(host.querySelector('.plot-axis'), { months, cols, source: u.source.slice(i0) });
+  drawIndex(plot, { values: u.isae.slice(i0), source: u.source.slice(i0), months, cols, H: 200, label: T('index-aria'), outside });
+  FIG = Object.assign(FIG || {}, { index: { cols, i0 } });
+}
+
+function renderLegend() {
+  const sw = [];
+  for (let k = -4; k <= 4; k++) {
+    const cut = k === 4 ? null : k < 0 ? -CUTS[-k - 1] : CUTS[k];
+    const lab = cut == null ? '' : `<span>${fmtSigned(cut, 0) + (k === 3 ? pctSign() : '')}</span>`;
+    sw.push(`<i class="k${k}">${lab}</i>`);
+  }
+  document.getElementById('legend').innerHTML =
+    `<div class="scale"><span class="scale-cap">${T('legend-fall')}</span>` +
+    `<span class="scale-swatches" aria-hidden="true">${sw.join('')}</span>` +
+    `<span class="scale-cap">${T('legend-rise')}</span></div>` +
+    `<ul class="keys">${legendKeys(true)}</ul>`;
+}
+
+function renderFigure() {
+  const body = document.getElementById('fig-rows');
+  const u = nat();
+  const i0 = u.growth_12m.findIndex(v => v != null);
+  const months = I().months.slice(i0);
+  const year = I().year;
+
+  let html =
+    `<div class="fig-row is-axis"><div class="row-label"></div><div class="row-plot" id="plot-axis"></div>` +
+    `<div class="row-value head">${T('head-year', { year })}</div></div>` +
+    `<div class="fig-row is-national" data-id="bolivia"><div class="row-label"><strong>Bolivia</strong>` +
+    `<span>${T('national-sub')}</span></div><div class="row-plot" id="plot-national"></div>` +
+    `<div class="row-value">${fmtPct(latestAnnual(u).growth)}</div></div>`;
+  I().order.forEach(id => {
+    const d = I().units[id];
+    html += `<div class="fig-row is-unit" data-id="${esc(id)}"><div class="row-label">` +
+      `<a href="departamentos/${esc(id)}.html">${esc(d.name)}</a></div><div class="row-plot"></div>` +
+      `<div class="row-value">${fmtPct(latestAnnual(d).growth)}</div></div>`;
+  });
+  body.innerHTML = html;
+
+  const axisHost = document.getElementById('plot-axis');
+  const W = Math.floor(axisHost.getBoundingClientRect().width);
+  if (W < 40) return;
+  const cols = columns(months.length, W);
+  const narrow = W < 520;
+  const stacked = !window.matchMedia('(min-width: 46.01rem)').matches; // labels sit above the plots
+  const source = u.source.slice(i0);
+
+  drawYearAxis(axisHost, { months, cols, source });
+  drawGrowth(document.getElementById('plot-national'), {
+    values: u.growth_12m.slice(i0), source, months, cols, H: narrow ? 190 : 260,
+    marks: decemberMarks(u, months, true), label: T('fig-aria'), outside: !stacked,
+  });
+  body.querySelectorAll('.fig-row.is-unit').forEach(row => {
+    const d = I().units[row.dataset.id];
+    drawBand(row.querySelector('.row-plot'), {
+      values: d.growth_12m.slice(i0), source: d.source.slice(i0), cols, H: narrow ? 18 : 26,
     });
   });
-})();
-
-function colorFor(status) {
-  if (status === 'green')  return PALETTE.green;
-  if (status === 'red')    return PALETTE.rust;
-  if (status === 'yellow') return PALETTE.ochre;
-  return PALETTE.grey;
+  FIG = Object.assign(FIG || {}, { cols, i0 });
 }
 
-// ---------- Chart instances (for rebuild on lang change) ----------
-let _chartMonthly = null;
-let _dashData = null;
-
-// ---------- YoY growth chart ----------
-function monthlyChart(d) {
-  const ctx = document.getElementById('chart-monthly');
-  if (!ctx) return;
-  const series = d.national.monthly_series || [];
-  if (!series.length) return;
-  const labels = series.map(p => p.month);
-  const c12vals = series.map(p => p.centered_yoy);
-  const trailvals = series.map(p => p.trailing_yoy);
-  const gasMonth = '2025-12';
-  const idxGas = labels.findIndex(l => l >= gasMonth);
-
-  if (_chartMonthly) _chartMonthly.destroy();
-  _chartMonthly = new Chart(ctx, {
-    type: 'line',
-    data: {
-      labels,
-      datasets: [
-        {
-          label: T('chart-trailing'),
-          data: trailvals,
-          borderColor: 'rgba(120,120,120,0.45)',
-          borderWidth: 1, tension: 0.2, pointRadius: 0,
-          spanGaps: true, fill: false, order: 2,
-        },
-        {
-          label: T('chart-centered'),
-          data: c12vals,
-          borderColor: PALETTE.teal,
-          backgroundColor: 'rgba(31,111,115,0.10)',
-          borderWidth: 2.5, tension: 0.3, pointRadius: 0,
-          spanGaps: true, fill: true, order: 1,
-        },
-      ],
+// The hover layers are attached once. They read the current geometry from FIG.
+function initHover() {
+  const host = document.getElementById('fig-body');
+  hoverLayer(host, {
+    cols: () => FIG.cols,
+    plotOf: ev => {
+      const row = FIG && FIG.cols && ev.target.closest && ev.target.closest('.fig-row');
+      return row ? row.querySelector('.row-plot') : null;
     },
-    options: {
-      responsive: true, maintainAspectRatio: false,
-      plugins: {
-        legend: { display: true, position: 'top', labels: { boxWidth: 14 } },
-        tooltip: {
-          callbacks: {
-            label: c => c.dataset.label + ': ' + fmtPct(c.parsed.y),
-          },
-        },
-      },
-      scales: {
-        y: { title: { display: true, text: T('chart-yaxis-yoy') },
-             grid: { color: 'rgba(120,120,120,0.12)' } },
-        x: { ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 },
-             grid: { display: false } },
-      },
+    guideSpan: () => {
+      const hb = host.getBoundingClientRect();
+      const top = document.getElementById('plot-national').getBoundingClientRect().top - hb.top;
+      return { top, height: hb.height - top };
     },
-    plugins: [{
-      id: 'monthlyOverlays',
-      beforeDraw(chart) {
-        const { ctx, chartArea, scales } = chart;
-        if (!chartArea || !scales.y) return;
-        ctx.save();
-        // Zero line
-        const y0 = scales.y.getPixelForValue(0);
-        ctx.strokeStyle = PALETTE.slate; ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.moveTo(chartArea.left, y0); ctx.lineTo(chartArea.right, y0); ctx.stroke();
-        // Red shading below zero
-        ctx.fillStyle = 'rgba(161,61,45,0.08)';
-        ctx.fillRect(chartArea.left, y0, chartArea.right - chartArea.left, chartArea.bottom - y0);
-        // Gasolinazo
-        if (idxGas >= 0) {
-          const xGas = scales.x.getPixelForValue(idxGas);
-          ctx.strokeStyle = PALETTE.rust; ctx.setLineDash([5, 4]);
-          ctx.beginPath(); ctx.moveTo(xGas, chartArea.top); ctx.lineTo(xGas, chartArea.bottom); ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.fillStyle = PALETTE.rust; ctx.font = '11px sans-serif';
-          ctx.fillText('gasolinazo', xGas + 4, chartArea.top + 12);
-        }
-        ctx.restore();
-      }
-    }],
+    html: (i, ev) => tipHtml(FIG.i0 + i, ev.target.closest('.fig-row')),
   });
-}
-
-// ---------- Metro cards ----------
-function renderMetros(d) {
-  const grid = document.getElementById('metro-grid');
-  if (!grid) return;
-  grid.innerHTML = '';
-  for (const [id, m] of Object.entries(d.metros)) metroCard(id, m);
-}
-
-function metroCard(id, m) {
-  const a = document.createElement('a');
-  a.className = 'metro-card';
-  a.href = 'metros/' + id + '.html';
-  const valColor = colorFor(m.status);
-  const dateLabel = m.centered_yoy_date || '—';
-  a.innerHTML = `
-    <div class="top">
-      <div>
-        <div class="name">${m.name}</div>
-        <div class="meta">${m.dept} · ${m.altitude}</div>
-      </div>
-      <span class="dot ${m.status || 'grey'}" title="${m.status || 'no data'}"></span>
-    </div>
-    <div class="yoy" style="color:${valColor}">${fmtPct(m.trailing_yoy)}</div>
-    <div class="metro-sublabel">${T('kpi-trail')} ${dateLabel}</div>
-    <div class="spark-wrap"><canvas class="spark"></canvas></div>
-  `;
-  document.getElementById('metro-grid').appendChild(a);
-  const canvas = a.querySelector('canvas');
-  drawSpark(canvas, m.sparkline_28d || [], m.status);
-  return a;
-}
-
-function drawSpark(canvas, vals, status) {
-  if (!canvas || !vals.length) return;
-  new Chart(canvas, {
-    type: 'line',
-    data: {
-      labels: vals.map((_, i) => i),
-      datasets: [{
-        data: vals,
-        borderColor: colorFor(status),
-        borderWidth: 1.5, tension: 0.3, pointRadius: 0,
-        spanGaps: true, fill: false,
-      }],
-    },
-    options: {
-      responsive: true, maintainAspectRatio: false,
-      plugins: { legend: { display: false }, tooltip: { enabled: false } },
-      scales: { x: { display: false }, y: { display: false } },
+  const hi = document.getElementById('chart-index');
+  hoverLayer(hi, {
+    cols: () => FIG.index.cols,
+    plotOf: () => hi.querySelector('.plot'),
+    html: i => {
+      const gi = FIG.index.i0 + i;
+      return tipHead(gi, nat()) + tipLine(T('tt-isae'), fmtSigned(nat().isae[gi]));
     },
   });
 }
 
-// ---------- Rebuild on language change ----------
-window._rebuildCharts = function() {
-  if (!_dashData) return;
-  setKpis(_dashData);
-  monthlyChart(_dashData);
-  renderMetros(_dashData);
-};
-
-function setKpis(d) {
-  const lastUp = document.getElementById('last-updated');
-  if (lastUp) lastUp.textContent = T('updated') + ' ' + d.last_updated;
-
-  const c12El = document.getElementById('nat-c12');
-  if (c12El) {
-    c12El.textContent = fmtPct(d.national.centered_yoy);
-    c12El.style.color = colorFor(d.national.status);
+const tipLine = (label, v) => `<div class="tip-r"><span>${label}</span><b>${v}</b></div>`;
+function tipHead(gi, unit) {
+  const flag = { j: T('tt-proj'), l: T('tt-linked') }[unit.source[gi]];
+  return `<div class="tip-h">${T('tt-12', { month: fmtMonth(I().months[gi]) })}${flag ? ` <span>${flag}</span>` : ''}</div>`;
+}
+function tipHtml(gi, row) {
+  let out = tipHead(gi, nat()) + tipLine('Bolivia', fmtPct(nat().growth_12m[gi]));
+  const id = row && row.dataset.id;
+  if (id && id !== 'bolivia') {
+    const d = I().units[id];
+    out += tipLine(esc(d.name), fmtPct(d.growth_12m[gi]));
+    if (d.min_days[gi] != null) out += `<div class="tip-f">${T('tt-days', { n: d.min_days[gi] })}</div>`;
   }
-  const dotEl = document.getElementById('nat-dot');
-  if (dotEl) dotEl.className = 'dot ' + (d.national.status || 'grey');
-  const trailEl = document.getElementById('nat-trail');
-  if (trailEl) trailEl.textContent = fmtPct(d.national.trailing_yoy);
-  const dateEl = document.getElementById('nat-date');
-  if (dateEl) dateEl.textContent = d.national.trailing_yoy_date || '—';
+  return out;
 }
 
-// ---------- Init ----------
-(async function init() {
+function renderTable() {
+  const years = nat().annual.map(a => a.year);
+  const last = latestAnnual(nat());
+  const head = `<th scope="col">${T('th-unit')}</th>` + years.map(y => `<th scope="col">${y}</th>`).join('') +
+    (last.status === 'final' ? '' : `<th scope="col">${T('th-interval', { year: last.year })}</th>`);
+  const row = (id, link) => {
+    const u = I().units[id];
+    const by = {};
+    u.annual.forEach(a => { by[a.year] = a; });
+    const name = link ? `<a href="departamentos/${esc(id)}.html">${esc(u.name)}</a>` : esc(u.name);
+    const la = latestAnnual(u);
+    return `<tr><th scope="row">${name}</th>` + years.map(y => `<td>${by[y] ? fmtSigned(by[y].growth) : T('na')}</td>`).join('') +
+      (last.status === 'final' ? '' : `<td>${fmtSigned(la.lo)} ${getLang() === 'es' ? 'a' : 'to'} ${fmtSigned(la.hi)}</td>`) + `</tr>`;
+  };
+  const caption = T('table-caption') + (last.status === 'final' ? '' : ' ' + T('table-prelim', { year: last.year, n: numWord(last.observed) }));
+  document.getElementById('table-host').innerHTML =
+    `<table><caption>${caption}</caption><thead><tr>${head}</tr></thead><tbody>` +
+    row('bolivia', false) + I().order.map(id => row(id, true)).join('') + `</tbody></table>`;
+}
+
+function downloadAll() {
+  const rows = [['month', 'unit', 'isae', 'growth_12m_percent', 'source']];
+  ['bolivia'].concat(I().order).forEach(id => {
+    const u = I().units[id];
+    I().months.forEach((mo, i) => {
+      if (u.isae[i] == null && u.growth_12m[i] == null) return;
+      rows.push([mo, id, u.isae[i], u.growth_12m[i], { p: 'paper_panel', l: 'linked', j: 'projected' }[u.source[i]] || '']);
+    });
+  });
+  downloadCSV('isae_bolivia.csv', rows);
+}
+
+function renderAll() {
+  if (!DATA) return;
+  renderLead();
+  renderWhat();
+  renderIndexChart();
+  renderLegend();
+  renderFigure();
+  renderTable();
+}
+
+window.onLangChange = renderAll;
+
+document.addEventListener('DOMContentLoaded', async () => {
+  document.getElementById('csv-all').addEventListener('click', downloadAll);
   try {
-    const url = './data/dashboard.json?_=' + Date.now();
-    console.log('[smog-tracker] fetching', url);
-    const r = await fetch(url);
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    _dashData = await r.json();
-    console.log('[smog-tracker] dashboard loaded', _dashData.national);
-
-    setKpis(_dashData);
-    monthlyChart(_dashData);
-    renderMetros(_dashData);
-    console.log('[smog-tracker] init complete');
+    DATA = await loadData('data/dashboard.json');
+    renderAll();
+    initHover();
+    onResize(document.getElementById('fig-body'), () => { renderFigure(); renderIndexChart(); });
   } catch (e) {
-    console.error('[smog-tracker]', e);
-    const main = document.querySelector('main');
-    if (main) main.innerHTML =
-      '<p style="color:#A13D2D">Could not load <code>data/dashboard.json</code> — has the pipeline run yet?</p>'
-      + '<pre style="background:#0001;padding:10px;border-radius:6px;">' + String(e) + '</pre>';
+    showLoadError(document.getElementById('statement'), e);
   }
-})();
+});

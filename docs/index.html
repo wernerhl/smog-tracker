@@ -1,65 +1,112 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Smog Tracker — Bolivia Economic Activity Monitor</title>
-<link rel="stylesheet" href="style.css" />
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ISAE Bolivia</title>
+<meta name="description" content="Índice Satelital de Actividad Económica de Bolivia. Estimación del crecimiento anual del PIB, nacional y por departamento, a partir de mediciones satelitales de NO2.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect y='1' width='16' height='4' fill='%233b76d3'/%3E%3Crect y='6' width='16' height='4' fill='%23c9ced8'/%3E%3Crect y='11' width='16' height='4' fill='%23c15138'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/archivo-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
 <script src="i18n.js"></script>
 </head>
 <body>
-<header>
-  <div class="bar">
-    <h1>SMOG TRACKER <span class="sub">· <span data-i18n="site-subtitle">Bolivia Economic Activity Monitor</span></span></h1>
-    <nav>
-      <span id="last-updated"></span>
-      <a href="https://github.com/wernerhl/smog-tracker" target="_blank">GitHub</a>
-      <a href="data/dashboard.json" target="_blank">JSON</a>
-      <a href="#" id="lang-toggle" class="lang-btn">ES</a>
-      <a href="#" id="theme-toggle">☾</a>
-    </nav>
-  </div>
-  <p class="tagline">
-    <span data-i18n="tagline">Tropospheric NO₂ from Sentinel-5P TROPOMI over 11 Bolivian metropolitan areas. A real-time combustion-activity proxy. Companion to</span>
-    <a href="https://papers.ssrn.com/sol3/papers.cfm?abstract_id=6674101" target="_blank"><em>Smog, Not Lights</em></a> (Hernani-Limarino &amp; Eid, 2026).
-  </p>
+<a class="skip" href="#departamentos" data-i18n="skip">Ir a las estimaciones</a>
+<svg class="defs" width="0" height="0" aria-hidden="true" focusable="false">
+  <defs>
+    <pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="1.5" height="4" class="hatch-line"/>
+    </pattern>
+  </defs>
+</svg>
+
+<header class="mast wrap">
+  <a class="brand" href="./">
+    <svg class="brand-mark" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect y="1" width="16" height="4" class="m1"/><rect y="6" width="16" height="4" class="m2"/><rect y="11" width="16" height="4" class="m3"/></svg>
+    <span class="brand-name">ISAE</span> <span class="brand-place">Bolivia</span>
+  </a>
+  <nav class="mast-nav" aria-label="Sitio">
+    <a href="#que-es" data-i18n="nav-what">Qué es</a>
+    <a href="#departamentos" data-i18n="nav-depts">Departamentos</a>
+    <a href="#metodo" data-i18n="nav-method">Método</a>
+    <button type="button" id="lang-toggle">English</button>
+    <button type="button" id="theme-toggle">Oscuro</button>
+  </nav>
 </header>
 
-<main>
-  <!-- HEADLINE: YoY growth -->
-  <section id="national" class="panel">
-    <div class="panel-head">
-      <h2 data-i18n="national-title">National aggregate — year-over-year growth</h2>
-      <div class="kpis">
-        <span class="kpi"><span class="kpi-label" data-i18n="kpi-c12-yoy">Centered 12m YoY</span> <span class="kpi-val" id="nat-c12">—</span> <span class="dot" id="nat-dot"></span></span>
-        <span class="kpi"><span class="kpi-label" data-i18n="kpi-trail">Trailing 12m YoY</span> <span class="kpi-val" id="nat-trail">—</span></span>
-        <span class="kpi"><span class="kpi-label" data-i18n="kpi-asof">As of</span> <span class="kpi-val" id="nat-date">—</span></span>
-      </div>
-    </div>
-    <div class="chart-wrap">
-      <canvas id="chart-monthly"></canvas>
-    </div>
-    <p class="caption" data-i18n="caption-monthly" data-i18n-html="true">
-      <b>Year-over-year growth</b> of 12-month rolling NO₂ (%).
-      Population-weighted national aggregate. Zero = no change vs prior year.
-      Dashed line = Dec 2025 (gasolinazo).
-    </p>
+<main class="wrap">
+  <section class="lead">
+    <p class="brand-full" data-i18n="brand-full">Índice Satelital de Actividad Económica</p>
+    <h1 class="statement" id="statement">ISAE Bolivia</h1>
+    <p class="basis" id="basis"></p>
+    <dl class="readings" id="readings"></dl>
+    <p class="caveat" id="updated"></p>
   </section>
 
-  <section id="metros">
-    <h2 data-i18n="metros-title">Metropolitan areas</h2>
-    <div class="metro-grid" id="metro-grid"></div>
+  <section class="what" id="que-es" aria-labelledby="what-title">
+    <div class="what-text">
+      <h2 id="what-title" data-i18n="what-title">Qué es el ISAE</h2>
+      <p data-i18n="what-1"></p>
+      <p id="what-2"></p>
+      <p id="what-3"></p>
+      <p data-i18n="what-4"></p>
+    </div>
+    <figure class="what-chart">
+      <figcaption data-i18n="index-title">ISAE de Bolivia</figcaption>
+      <div class="chart" id="chart-index"><div class="plot-axis"></div><div class="plot"></div></div>
+      <p class="chart-note" data-i18n="index-note"></p>
+    </figure>
   </section>
 
-  <footer>
-    <p>
-      <span data-i18n="footer">Data: Copernicus Sentinel-5P TROPOMI OFFL L3 NO₂ · Updated every Sunday 06:00 UTC via GitHub Actions · Code MIT, data CC-BY 4.0 ·</span>
-      <a href="https://github.com/wernerhl/smog-tracker">repo</a>
-    </p>
-  </footer>
+  <section class="figure" id="departamentos" aria-labelledby="fig-title">
+    <h2 id="fig-title" data-i18n="fig-title">Crecimiento estimado por el ISAE, Bolivia y departamentos</h2>
+    <div class="legend" id="legend"></div>
+    <div class="fig-body" id="fig-body"><div id="fig-rows"></div></div>
+    <p class="fig-note" id="fig-note"></p>
+    <details class="fig-table">
+      <summary data-i18n="table-toggle">Ver las estimaciones anuales en una tabla</summary>
+      <div class="table-scroll" id="table-host"></div>
+      <button type="button" class="text-button" id="csv-all" data-i18n="csv-all">Descargar todas las series (CSV)</button>
+    </details>
+  </section>
+
+  <div class="notes">
+    <section id="metodo" aria-labelledby="method-title">
+      <h2 id="method-title" data-i18n="method-title">Cómo se construye</h2>
+      <ol class="steps">
+        <li data-i18n="step-1"></li>
+        <li data-i18n="step-2"></li>
+        <li data-i18n="step-3"></li>
+        <li id="step-4"></li>
+        <li id="step-5"></li>
+        <li id="step-6"></li>
+      </ol>
+    </section>
+    <div class="notes-side">
+      <section id="limits" aria-labelledby="limits-title">
+        <h2 id="limits-title" data-i18n="limits-title">Qué tener en cuenta</h2>
+        <p data-i18n="limit-1"></p>
+        <p data-i18n="limit-2"></p>
+        <p data-i18n="limit-3"></p>
+      </section>
+      <section id="fuentes" aria-labelledby="sources-title">
+        <h2 id="sources-title" data-i18n="sources-title">Artículo, fuentes y licencia</h2>
+        <p class="cite" data-i18n="paper-cite"></p>
+        <p id="sources-data"></p>
+        <ul class="links">
+          <li><a href="https://github.com/wernerhl/smog-tracker" data-i18n="link-repo">Código y datos en GitHub</a></li>
+          <li><a href="data/dashboard.json" data-i18n="link-json">Archivo de datos de este sitio (JSON)</a></li>
+        </ul>
+      </section>
+    </div>
+  </div>
 </main>
 
+<footer class="wrap foot"></footer>
+
+<noscript><p class="wrap">Esta página necesita JavaScript para dibujar los gráficos. Los datos están en data/dashboard.json.</p></noscript>
+<script src="charts.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
